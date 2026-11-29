@@ -1168,9 +1168,11 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 
 #notes-section { width: 100%; }
 
-.notes-scroll { overflow-x: auto; }
+.notes-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
 
-/* An open sheet: hairlines under rows and between phase columns, no outer box. */
+/* A framed sheet: hairlines under rows; each round (Night N + Day N) is a block,
+   set off by a solid line and every other round faintly shaded, with a dashed
+   line between its night and day. */
 :is(#notes-table, #role-notes-table) {
   width: 100%;
   border-collapse: collapse;
@@ -1178,7 +1180,7 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 }
 
 :is(#notes-table, #role-notes-table) th {
-  padding: 4px 10px 9px;
+  padding: 9px 10px;
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
@@ -1209,7 +1211,12 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 
 .notes-player-col { position: sticky; left: 0; background: var(--bg); z-index: 1; }
 
-.epoch-start { border-left-color: var(--border) !important; }
+:is(#notes-table, #role-notes-table) :is(th.notes-phase-col, td.notes-cell):not(.epoch-start) { border-left: 1px dashed #2e2e35; }
+:is(#notes-table, #role-notes-table) :is(th.notes-phase-col, td.notes-cell).epoch-start { border-left: 1px solid #3d3d45; }
+:is(#notes-table, #role-notes-table) .round-alt { background-color: rgba(255,255,255,0.03); }
+:is(#notes-table, #role-notes-table) td.notes-cell.round-alt:not([class*="cc-cell-"]):hover { background-color: rgba(255,255,255,0.045); }
+/* Role notes sit above the player sheet in the same frame. */
+#role-notes-table { border-bottom: 1px solid var(--border); }
 .notes-meta-role { overflow: hidden; white-space: nowrap; }
 .notes-meta-role.role-locked { cursor: default; opacity: 0.75; }
 
@@ -1504,6 +1511,9 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
    a coloured left bar and a wash layered over any ping tint. */
 #notes-section.hl-status #notes-table td.notes-cell.st-cell-dead     { box-shadow: inset 3px 0 0 #8a8a94;  background-image: linear-gradient(rgba(160,160,175,0.10), rgba(160,160,175,0.10)); }
 #notes-section.hl-status #notes-table td.notes-cell.st-cell-executed { box-shadow: inset 3px 0 0 #d9534f;  background-image: linear-gradient(rgba(217,83,79,0.14), rgba(217,83,79,0.14)); }
+/* Survived an execution: the executed red, faded and hatched — "almost executed".
+   Every free hue is taken (good, evil, droisoned, revived, night, highlight). */
+#notes-section.hl-status #notes-table td.notes-cell.st-cell-survived { box-shadow: inset 3px 0 0 rgba(217,83,79,0.5); background-image: repeating-linear-gradient(135deg, rgba(217,83,79,0.11) 0 5px, transparent 5px 11px); }
 #notes-section.hl-status #notes-table td.notes-cell.st-cell-revived  { box-shadow: inset 3px 0 0 #6fbf73;  background-image: linear-gradient(rgba(111,191,115,0.12), rgba(111,191,115,0.12)); }
 
 /* ── Ability chip value badges ── */
@@ -1906,23 +1916,25 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
   display: none;
   position: fixed;
   inset: 0;
+  top: var(--header-h, 0px);  /* side panels open under the header, which stays usable */
   background: rgba(0,0,0,0.45);
   z-index: 200;
   opacity: 0;
   transition: opacity 0.2s;
 }
 .side-panel-overlay.open { display: block; }
+.side-panel-overlay.modal-overlay { top: 0; }
 .side-panel-overlay.open.visible { opacity: 1; }
 
 .side-panel {
   display: flex;
   flex-direction: column;
   position: fixed;
-  top: 0;
+  top: var(--header-h, 0px);
   right: 0;
   width: 360px;
   max-width: 92vw;
-  height: 100vh;
+  height: calc(100vh - var(--header-h, 0px));
   background: var(--surface);
   border-left: 1px solid var(--border);
   z-index: 201;
@@ -3997,3 +4009,18 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 /* ── Links in chat messages ── */
 .msg-link { color: var(--accent-text); text-decoration: none; overflow-wrap: anywhere; border-bottom: 1px solid rgba(240,199,112,0.3); }
 .msg-link:hover { color: var(--accent-hover); border-bottom-color: currentColor; }
+
+/* ── Token picker: adding vs editing ── */
+.tp-mode { display: flex; align-items: center; gap: 10px; min-height: 18px; padding: 0 2px; font-size: 12px; color: var(--text2); }
+.tp-mode-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-mode-label b { font-weight: 600; color: var(--text); }
+.tp-mode-phase { color: var(--muted); }
+.tp-mode .link-btn { font-size: 12px; flex-shrink: 0; }
+.tp-mode .link-btn[hidden] { display: none; }
+/* Editing an existing token: the label goes amber, since every button here replaces it. */
+#token-popover.tp-editing .tp-mode-label b { color: var(--accent-text); }
+
+/* The token the open picker changes, and where a new one will go. */
+.token-chip.chip-editing { box-shadow: 0 0 0 2px var(--accent); }
+.token-chip.chip-ghost { border: 1px dashed var(--muted); color: var(--muted); background: none; cursor: default; }
+.token-chip.chip-ghost:hover { filter: none; }

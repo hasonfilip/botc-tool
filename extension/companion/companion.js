@@ -81,8 +81,12 @@ const ICON_SVG = {
   logPublic: _svg(12, '<path d="m3 11 18-5v12L3 14z"></path><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>'),
   logClock: _svg(12, '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>'),
   logEye: _svg(11, '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle>'),
-  logAxe: _svg(12, '<path d="m14 12-8.5 8.5a2.12 2.12 0 0 1-3-3L11 9"></path><path d="M15 13 9 7l4-4 6 6h3a8 8 0 0 1-7 7z"></path>'),
-  logShield: _svg(12, '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>'),
+  // Status tags (notes cells, token picker, player timeline): four shapes that
+  // stay distinct at 12px — headstone, gallows, sprout, shield with a tick.
+  statusDied: _svg(12, '<path d="M6 21V10a6 6 0 0 1 12 0v11"></path><path d="M3.5 21h17"></path><path d="M12 8v6M9.5 10.5h5"></path>'),
+  statusExecuted: _svg(12, '<path d="M4 21h9M7 21V3h10v4"></path><circle cx="17" cy="10" r="3"></circle><path d="M7 8l5-5"></path>'),
+  statusRevived: _svg(12, '<path d="M12 21V11"></path><path d="M12 14C12 10 9.5 8 5 8c0 4 2.5 6 7 6z"></path><path d="M12 11c0-4 2.5-6 7-6 0 4-2.5 6-7 6z"></path><path d="M8 21h8"></path>'),
+  statusSurvived: _svg(12, '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m8.5 12 2.5 2.5 4.5-5"></path>'),
   logNominate: _svg(12, '<path d="M11 5 6 9H2v6h4l5 4z"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>'),
   logHand: _svg(12, '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"></path><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>'),
   logChat: _svg(12, '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>'),
@@ -106,7 +110,7 @@ const ICON_SVG = {
 // line icon instead, falling back to whatever was stored for unknown ids.
 function tagChipIcon(chip) {
   if (chip.name === 'Exiled') return ICON_SVG.logExile;
-  return { dead: ICON_SVG.logSkull, executed: ICON_SVG.logAxe, revived: ICON_SVG.logRevive, survived: ICON_SVG.logShield }[chip.id]
+  return { dead: ICON_SVG.statusDied, executed: ICON_SVG.statusExecuted, revived: ICON_SVG.statusRevived, survived: ICON_SVG.statusSurvived }[chip.id]
     ?? esc(chip.icon ?? '');
 }
 // Cell-colour chips saved before the emoji were dropped from the default labels.
@@ -923,7 +927,7 @@ function openPlayerTimeline(name) {
   list.innerHTML = '';
 
   const typeIcon = {
-    'death': ICON_SVG.logSkull, 'revive': ICON_SVG.logRevive, 'ghostvote': ICON_SVG.logGhost,
+    'death': ICON_SVG.statusDied, 'revive': ICON_SVG.statusRevived, 'ghostvote': ICON_SVG.logGhost,
     'nom-made': ICON_SVG.logNominate, 'nom-received': ICON_SVG.logNominate,
     'voted-yes': ICON_SVG.logHand, 'voted-no': ICON_SVG.logHand,
     'chat-public': ICON_SVG.logChat, 'chat-private': ICON_SVG.logLock, 'chat-night': ICON_SVG.logMoon,
@@ -1236,6 +1240,14 @@ function getNotesColumns() {
   return groups;
 }
 
+// Round classes for a notes column: where a round (Night N + Day N) starts, and
+// every other round shaded so a round's columns read as one block.
+const roundOfCol = (col) => Number((col.phases[0]?.match(/(\d+)\s*$/) ?? [])[1]) || 0;
+function roundClasses(cols, i) {
+  const r = roundOfCol(cols[i]);
+  return (i === 0 || roundOfCol(cols[i - 1]) !== r ? ' epoch-start' : '') + (r % 2 === 1 ? ' round-alt' : '');
+}
+
 function columnForPhase(phase) {
   return getNotesColumns().find(c => c.phases.includes(phase)) ?? null;
 }
@@ -1281,7 +1293,11 @@ const CHIP_X_HTML = '<button type="button" class="chip-x" title="Remove" aria-la
 // A chip plus its hover "×". Inherited droison copies aren't draggable: they
 // follow their origin, so moving one would just be undone by the next pass.
 function chipHtml(chip, player, phase, idx) {
-  const html = chipBodyHtml(chip, player, phase, idx);
+  let html = chipBodyHtml(chip, player, phase, idx);
+  const t = _popoverTarget;
+  if (html && t && t.player === player && t.phase === phase && t.chipIdx === idx) {
+    html = html.replace('class="token-chip', 'class="token-chip chip-editing'); // the chip the open picker changes
+  }
   return html && html.replace(/<\/span>$/, `${CHIP_X_HTML}</span>`);
 }
 
@@ -1340,10 +1356,13 @@ function cellChipsHtml(player, phases) {
   const isDroison = (c) => c.type === 'cellcolor' && c.id === 'droisoned';
   const droison = entries.filter(e => isDroison(e.chip));
   const keep = droison.length ? (droison.find(e => !e.chip.auto) ?? droison[0]) : null;
+  // While the picker is adding to this cell, a placeholder shows where the new token goes.
+  const t = _popoverTarget;
+  const adding = t && t.chipIdx === null && t.player === player && phases.includes(t.phase);
   return entries
     .filter(e => !isDroison(e.chip) || e === keep)
     .map(e => chipHtml(e.chip, player, e.phase, e.idx))
-    .join('');
+    .join('') + (adding ? '<span class="token-chip chip-ghost">+ new</span>' : '');
 }
 
 // Stable key for a timeline status event, independent of which phase column it
@@ -1435,10 +1454,10 @@ function applyCellColorClass(cell, player, phases) {
   if (st) cell.classList.add(`st-cell-${st}`);
 }
 
-// Death / execution / revival status of a cell (the last such tag chip among
-// the column's phases) — what the old Timeline panel used to list. Shown as a
-// cell highlight when the "highlight deaths" toggle is on.
-const STATUS_TAG_IDS = ['dead', 'executed', 'revived'];
+// Death / execution / survived execution / revival status of a cell (the last
+// such tag chip among the column's phases) — what the old Timeline panel used
+// to list. Shown as a cell highlight when the "highlight deaths" toggle is on.
+const STATUS_TAG_IDS = ['dead', 'executed', 'survived', 'revived'];
 function statusTagId(player, phases) {
   let id = null;
   for (const ph of phases) {
@@ -1530,13 +1549,17 @@ function getPopover() {
   _popover = document.createElement('div');
   _popover.id = 'token-popover';
   _popover.innerHTML = `
+    <div class="tp-mode">
+      <span class="tp-mode-label"></span>
+      <button type="button" class="link-btn tp-mode-new" title="Leave this token as it is and add another one to the cell">+ New instead</button>
+    </div>
     <textarea class="tp-note-input" rows="1" placeholder="Type a note…" spellcheck="false"></textarea>
     <div class="tp-main-row">
       <div class="tp-status-tags">
-        <button class="tp-tag-btn" data-tag-id="dead"      data-tag-icon="💀" data-tag-name="Died"               title="Dead">${ICON_SVG.logSkull}</button>
-        <button class="tp-tag-btn" data-tag-id="executed"  data-tag-icon="🪓" data-tag-name="Executed"           title="Executed">${ICON_SVG.logAxe}</button>
-        <button class="tp-tag-btn" data-tag-id="revived"   data-tag-icon="🌱" data-tag-name="Revived"            title="Revived">${ICON_SVG.logRevive}</button>
-        <button class="tp-tag-btn" data-tag-id="survived"  data-tag-icon="🛡️" data-tag-name="Survived"          title="Survived execution">${ICON_SVG.logShield}</button>
+        <button class="tp-tag-btn" data-tag-id="dead"      data-tag-icon="💀" data-tag-name="Died"               title="Died">${ICON_SVG.statusDied}</button>
+        <button class="tp-tag-btn" data-tag-id="executed"  data-tag-icon="🪓" data-tag-name="Executed"           title="Executed">${ICON_SVG.statusExecuted}</button>
+        <button class="tp-tag-btn" data-tag-id="revived"   data-tag-icon="🌱" data-tag-name="Revived"            title="Revived">${ICON_SVG.statusRevived}</button>
+        <button class="tp-tag-btn" data-tag-id="survived"  data-tag-icon="🛡️" data-tag-name="Survived"          title="Survived execution">${ICON_SVG.statusSurvived}</button>
       </div>
       <div class="tp-color-tags">
         <button class="tp-color-btn cc-good"      data-color-id="good"      title="${CELL_COLORS.good.title}">${ICON_SVG.thumbUp}</button>
@@ -1577,8 +1600,17 @@ function getPopover() {
     const { player, phase, chipIdx } = _popoverTarget;
     setChip(player, phase, chip, chipIdx);
     const newIdx = chipIdx !== null ? chipIdx : (cellTokens[`${player}|${phase}`]?.length ?? 1) - 1;
-    _popoverTarget = { player, phase, chipIdx: newIdx };
+    // Once added, further changes edit that token (`created`: it's the one this picker just added).
+    _popoverTarget = { player, phase, chipIdx: newIdx, created: chipIdx === null || _popoverTarget.created };
+    if (chipIdx === null) refreshCellChips(player, phase); // mark it in the cell
+    updatePopoverMode();
   };
+
+  _popover.querySelector('.tp-mode-new').addEventListener('click', () => {
+    const t = _popoverTarget;
+    if (!t) return;
+    openPopover(t.player, t.phase, _popoverAnchor, null);
+  });
 
   // Re-commit a colored-cell chip with edits applied; drops the `auto` flag so a
   // user-touched chip is no longer managed by droison propagation.
@@ -2098,6 +2130,37 @@ function closePopover() {
     const chip = (cellTokens[`${t.player}|${t.phase}`] ?? [])[t.chipIdx];
     if (chip?.type === 'note' && !chip.text) removeChip(t.player, t.phase, t.chipIdx);
   }
+  if (t) refreshCellChips(t.player, t.phase); // drop the editing mark / "+ new" placeholder
+}
+
+// Short name of a token for the picker's "Editing …" line.
+function chipSummary(chip) {
+  if (!chip) return 'token';
+  if (chip.type === 'note') { const c = [...(chip.text ?? '')]; return c.length > 24 ? `"${c.slice(0, 24).join('')}…"` : `"${chip.text}"`; }
+  if (chip.type === 'tag') return chip.name ?? chip.label ?? 'status';
+  if (chip.type === 'cellcolor') return cellColorLabel(chip.label) || CELL_COLORS[chip.id]?.label || 'colour';
+  if (chip.type === 'ability') return chip.roleName ?? 'ability';
+  if (chip.type === 'role' || chip.type === 'confirmed') return chip.name ?? chip.roleName ?? 'role';
+  return 'token';
+}
+
+// The picker says whether it adds a new token or changes an existing one —
+// every button in it replaces the token being edited.
+function updatePopoverMode() {
+  const pop = _popover;
+  const t = _popoverTarget;
+  if (!pop || !t) return;
+  const editing = t.chipIdx !== null && t.chipIdx !== undefined;
+  const chip = editing ? (cellTokens[`${t.player}|${t.phase}`] ?? [])[t.chipIdx] : null;
+  const label = pop.querySelector('.tp-mode-label');
+  const phase = `<span class="tp-mode-phase">· ${esc(t.phase)}</span>`;
+  label.innerHTML = !editing ? `<b>New token</b> ${phase}`
+    : t.created ? `<b>Adding</b> ${esc(chipSummary(chip))} ${phase}`
+    : `<b>Editing</b> ${esc(chipSummary(chip))} ${phase}`;
+  pop.classList.toggle('tp-editing', editing && !t.created);
+  const newBtn = pop.querySelector('.tp-mode-new');
+  newBtn.hidden = !editing;
+  newBtn.textContent = t.created ? '+ Another' : '+ New instead';
 }
 
 function positionPopover() {
@@ -2136,6 +2199,8 @@ function openPopover(player, phase, anchorEl, chipIdx = null) {
     console.error('ability tabs error:', e);
   }
 
+  updatePopoverMode();
+  refreshCellChips(player, phase); // mark the token being edited, or where a new one goes
   pop.style.display = 'flex';
   pop._autoGrow(); // sizes the note box, then positions the popover
   noteInput.focus();
@@ -2382,7 +2447,7 @@ function renderNotesGrid() {
   html += `<th class="notes-meta-col notes-align-col">Align</th>`;
   for (let i = 0; i < cols.length; i++) {
     const col = cols[i];
-    const epoch = i % 2 === 0 ? ' epoch-start' : '';
+    const epoch = roundClasses(cols, i);
     html += `<th class="notes-phase-col ${col.cls}${epoch}">${esc(col.label)}</th>`;
   }
   html += '</tr></thead><tbody>';
@@ -2410,7 +2475,7 @@ function renderNotesGrid() {
     html += `<td class="notes-meta-cell notes-meta-align" data-player="${esc(name)}">${alignHtml}</td>`;
     for (let i = 0; i < cols.length; i++) {
       const col = cols[i];
-      const epoch = i % 2 === 0 ? ' epoch-start' : '';
+      const epoch = roundClasses(cols, i);
       const chips = cellChipsHtml(name, col.phases);
       const ccId = cellColorId(name, col.phases);
       const stId = statusTagId(name, col.phases);
@@ -2485,7 +2550,7 @@ function renderRoleNotesTable(cols, w, rows) {
   let html = `<colgroup><col style="width:${w.player + w.role + w.align}px">${'<col>'.repeat(cols.length)}</colgroup>`;
   html += '<thead><tr><th class="notes-player-col">Role / topic</th>';
   cols.forEach((col, i) => {
-    html += `<th class="notes-phase-col ${col.cls}${i % 2 === 0 ? ' epoch-start' : ''}">${esc(col.label)}</th>`;
+    html += `<th class="notes-phase-col ${col.cls}${roundClasses(cols, i)}">${esc(col.label)}</th>`;
   });
   html += '</tr></thead><tbody>';
   for (const owner of rows) {
@@ -2499,7 +2564,7 @@ function renderRoleNotesTable(cols, w, rows) {
     html += `<tr><td class="notes-player-name notes-row-label" data-row="${o}"><div class="notes-row-label-inner">${label}<span class="notes-row-actions">${assign}<button type="button" class="notes-row-remove" title="Remove this row" aria-label="Remove this row">×</button></span></div></td>`;
     cols.forEach((col, i) => {
       const ccId = cellColorId(owner, col.phases);
-      html += `<td class="notes-cell${i % 2 === 0 ? ' epoch-start' : ''}${ccId ? ` cc-cell-${ccId}` : ''}" data-player="${o}" data-col="${esc(col.key)}" data-phase="${esc(col.addPhase)}">
+      html += `<td class="notes-cell${roundClasses(cols, i)}${ccId ? ` cc-cell-${ccId}` : ''}" data-player="${o}" data-col="${esc(col.key)}" data-phase="${esc(col.addPhase)}">
         <div class="cell-chips">${cellChipsHtml(owner, col.phases)}</div>
       </td>`;
     });
@@ -3258,6 +3323,14 @@ function closeGallery() {
 
 document.getElementById('gallery-close').addEventListener('click', closeGallery);
 document.getElementById('gallery-overlay').addEventListener('click', closeGallery);
+
+// Side panels open below the header; it wraps on narrow windows, so track its height.
+(() => {
+  const header = document.querySelector('header');
+  const sync = () => document.documentElement.style.setProperty('--header-h', `${header.offsetHeight}px`);
+  new ResizeObserver(sync).observe(header);
+  sync();
+})();
 
 // The header's ☰ menu (top right): screenshot, gallery, interactions, sessions.
 function placeHeaderPopup(popup, btn) {
@@ -7965,7 +8038,11 @@ document.addEventListener('mouseout', e => {
 });
 
 document.addEventListener('click', e => {
-  if (e.target.closest('.notes-scroll') && !e.target.closest('.notes-player-name-text')) return;
+  // The path as dispatched: a notes cell may have redrawn its chips by now
+  // (opening the token picker does), leaving e.target detached from the table.
+  const path = e.composedPath();
+  const inside = (cls) => path.some(n => n.classList?.contains(cls));
+  if (inside('notes-scroll') && !inside('notes-player-name-text')) return;
   // A click already spent on a seat pick (nominate/swap/mark) means "pick this
   // one" and nothing else. The inner buttons stopPropagation to get that, but
   // the name span isn't a button — so without this, every pick made by clicking
