@@ -66,7 +66,9 @@ header {
   box-shadow: 0 1px 0 rgba(255,255,255,0.02), 0 8px 24px -16px rgba(0,0,0,0.8);
   position: sticky;
   top: 0;
-  z-index: 10;
+  /* Above the side panels (201), which open below it, so the ☰ menu inside the
+     header shows over an open panel. Centred windows (220+) still cover it. */
+  z-index: 205;
 }
 
 /* Brand and phase share the serif voice on one baseline:
@@ -1935,7 +1937,7 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
   transition: opacity 0.2s;
 }
 .side-panel-overlay.open { display: block; }
-.side-panel-overlay.modal-overlay { top: 0; }
+.side-panel-overlay.modal-overlay { top: 0; z-index: 220; }
 .side-panel-overlay.open.visible { opacity: 1; }
 
 .side-panel {
@@ -1967,6 +1969,7 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 /* Windows opened from the ☰ menu: centred like the Script Library instead of
    sliding in from the right edge. Fades and settles in place. */
 .side-panel.modal-panel {
+  z-index: 221;
   inset: 0;
   margin: auto;
   height: min(720px, calc(100vh - 64px));
