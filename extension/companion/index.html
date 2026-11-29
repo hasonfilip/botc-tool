@@ -13,12 +13,18 @@
 
 <body>
 	<header>
-		<h1>BOTC <span id="session-id"></span></h1>
-		<div id="phase-badge" class="badge">—</div>
-		<div id="stats-bar">
-			<span id="stat-players"></span>
-			<span id="stat-alive"></span>
-			<span id="stat-edition"></span>
+		<div class="hdr-brand">
+			<h1>BOTC</h1>
+			<span id="session-id"></span>
+		</div>
+		<div class="hdr-game">
+			<div id="phase-badge" class="badge">—</div>
+			<div id="stats-bar">
+				<span id="stat-players" class="stat"></span>
+				<span id="stat-alive" class="stat"></span>
+				<span id="stat-votes" class="stat" title="Votes needed to execute"></span>
+				<span id="stat-edition" class="stat stat-edition"></span>
+			</div>
 		</div>
 		<div id="header-storytellers"></div>
 		<div id="ws-heartbeat" class="ws-heartbeat">
@@ -26,20 +32,8 @@
 			<span id="ws-heartbeat-timer"></span>
 		</div>
 		<button id="clear-grimoire-btn" class="header-icon-btn" style="display:none"><svg class="btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"></path></svg> Clear</button>
-		<button id="screenshot-btn" class="header-icon-btn" style="display:none" title="Save a screenshot of the revealed grimoire with the winning team"><svg class="btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg> Screenshot</button>
 		<div id="script-wrap" style="display:none">
 			<button id="script-btn" class="header-icon-btn" title="Script Library" aria-label="Script Library"><svg class="btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h12a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"></path><path d="M8 9h7M8 13h7"></path></svg> Script</button>
-		</div>
-		<button id="interactions-btn" class="header-icon-btn" title="How two characters interact: jinxes and rulings"><svg class="btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="5.5"></circle><circle cx="15.5" cy="12" r="5.5"></circle></svg> Interactions</button>
-		<div id="preview-wrap">
-			<button id="preview-btn" class="header-icon-btn" title="See who is in other sessions" aria-haspopup="dialog" aria-expanded="false"><svg class="btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle></svg> Sessions</button>
-			<div id="preview-popup" role="dialog" aria-label="Session preview">
-				<form id="preview-form">
-					<input id="preview-input" class="sig-custom-input" placeholder="session name or botc.app link…" autocomplete="off" spellcheck="false" />
-					<button type="submit" class="btn btn-sm">Check</button>
-				</form>
-				<div id="preview-list"></div>
-			</div>
 		</div>
 		<div id="role-toggle" class="color-toggle view-seg" role="group" aria-label="View as">
 			<button type="button" class="ct-label ct-left" data-view="storyteller">Storyteller</button>
@@ -47,6 +41,16 @@
 			<button type="button" class="ct-label ct-right" data-view="player">Player</button>
 		</div>
 		<button id="st-role-btn" class="header-icon-btn">Become Storyteller</button>
+		<div id="menu-wrap">
+			<button id="menu-btn" class="header-icon-btn icon-only" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></button>
+			<div id="main-menu" class="header-popup" role="menu" aria-label="Menu">
+				<button id="shot-take" class="menu-item" role="menuitem" title="Capture the botc.app grimoire into the gallery"><svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg><span>Take screenshot</span><span class="menu-more" aria-hidden="true">›</span></button>
+				<button id="shot-gallery" class="menu-item" role="menuitem" title="Screenshots taken so far"><svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="m21 16-5-5-9 8"></path></svg><span>Gallery</span></button>
+				<div class="menu-sep" role="separator"></div>
+				<button id="interactions-btn" class="menu-item" role="menuitem" title="How two characters interact: jinxes and rulings"><svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="12" r="5.5"></circle><circle cx="15.5" cy="12" r="5.5"></circle></svg><span>Interactions</span></button>
+				<button id="preview-btn" class="menu-item" role="menuitem" title="See who is in other sessions without joining"><svg class="btn-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>Sessions</span></button>
+			</div>
+		</div>
 	</header>
 
 	<div id="no-data-banner">
@@ -54,6 +58,17 @@
 	</div>
 
 	<main>
+		<div id="vote-plan" hidden>
+			<span class="vt-label" title="Set your hand at the last moment: when the clock hand points at you, just before your vote locks. Touching your hand in botc.app yourself stops the plan.">Your vote</span>
+			<div class="seg" role="group" aria-label="Vote plan">
+				<button class="btn btn-seg" data-vp-mode="">Off</button>
+				<button class="btn btn-seg" data-vp-mode="up" title="Raise your hand at the last moment">Up</button>
+				<button class="btn btn-seg" data-vp-mode="down" title="Lower your hand at the last moment">Down</button>
+				<button class="btn btn-seg" data-vp-mode="range" title="Raise only if the votes counted before you are in a range, otherwise lower">If…</button>
+			</div>
+			<span id="vp-range" hidden>up if counted before me is at least <input id="vp-min" class="vp-num" type="number" min="0" placeholder="any" aria-label="At least this many votes counted before me" /> and at most <input id="vp-max" class="vp-num" type="number" min="0" placeholder="any" aria-label="At most this many votes counted before me" /></span>
+			<span id="vp-status" class="vt-note"></span>
+		</div>
 		<section id="notes-section">
 			<h2><span class="chevron">▾</span> Notes <button id="add-note-row" class="toggle-btn" title="Add a row for a role whose player you don't know yet, or under a label of your own">+ role notes</button> <button id="toggle-merge" class="toggle-btn" title="One column per round (Night N + Day N) instead of one per phase">merge day/night</button> <button id="toggle-status-hl" class="toggle-btn" title="Highlight cells where someone died, was executed or was revived">highlight deaths</button> <button id="clear-notes" class="toggle-btn">clear</button></h2>
 			<div class="notes-scroll">
@@ -333,10 +348,52 @@
 	</div>
 	<div id="interactions-overlay" class="side-panel-overlay"></div>
 
-	<div id="preview-overlay" style="display:none">
-		<div id="preview-overlay-backdrop"></div>
-		<div id="preview-check" role="dialog" aria-label="Session"></div>
+	<div id="shot-panel" class="side-panel modal-panel modal-small" role="dialog" aria-label="Screenshot">
+		<div class="side-panel-header">
+			<span class="side-panel-title">Screenshot</span>
+			<button id="shot-close" class="side-panel-close">✕</button>
+		</div>
+		<div class="shot-body">
+			<label class="shot-check" title="Switch camera feeds off for the capture, so seats show their avatars">
+				<input id="shot-hide-cameras" type="checkbox" />
+				<span>Hide cameras<small>Seats show avatars instead of video</small></span>
+			</label>
+			<div class="shot-actions">
+				<span id="shot-status" class="shot-status" aria-live="polite"></span>
+				<button id="shot-open-gallery" class="btn btn-sm">Gallery</button>
+				<button id="shot-capture" class="btn btn-sm btn-primary"><svg class="btn-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg> <span>Capture</span></button>
+			</div>
+		</div>
 	</div>
+	<div id="shot-overlay" class="side-panel-overlay"></div>
+
+	<div id="gallery-panel" class="side-panel modal-panel">
+		<div class="side-panel-header">
+			<span class="side-panel-title">Gallery</span>
+			<button id="gallery-close" class="side-panel-close">✕</button>
+		</div>
+		<div id="gallery-body"></div>
+	</div>
+	<div id="gallery-overlay" class="side-panel-overlay"></div>
+
+	<div id="gallery-lightbox" hidden>
+		<img id="gallery-lightbox-img" alt="" />
+		<div id="gallery-lightbox-caption"></div>
+	</div>
+
+	<div id="sessions-panel" class="side-panel modal-panel">
+		<div class="side-panel-header">
+			<span class="side-panel-title">Sessions</span>
+			<button id="sessions-close" class="side-panel-close">✕</button>
+		</div>
+		<form id="preview-form">
+			<input id="preview-input" class="sig-custom-input" placeholder="Add a session: name or botc.app link…" autocomplete="off" spellcheck="false" />
+			<button type="submit" class="btn btn-sm">Add</button>
+		</form>
+		<div id="preview-notice" hidden></div>
+		<div id="preview-list"></div>
+	</div>
+	<div id="sessions-overlay" class="side-panel-overlay"></div>
 
 	<div id="script-library-overlay" style="display:none">
 		<div id="script-library-backdrop"></div>

@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "description": "Companion panel for Blood on the Clocktower Online",
 
-  "permissions": ["storage", "tabs", "scripting"],
+  "permissions": ["storage", "unlimitedStorage", "tabs", "scripting"],
   "host_permissions": ["https://botc.app/*"],
   "optional_host_permissions": ["<all_urls>"],
 

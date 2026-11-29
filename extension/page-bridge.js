@@ -119,6 +119,7 @@
       selectedPlayer: v.selectedPlayer ?? -1, // Big Wig's defense attorney
       bigwigInPlay: (getStore()?.state?.players?.npcs ?? []).some(r => r?.id === 'bigwig'),
       secretVoteRole: secretVoteRoleName(),
+      votePlan: votePlanOf(getStore()),
       // While we're not driving, the app's own speed is the truth (it may have
       // been changed in botc.app's settings).
       drive: { active: drive.active, pattern: drive.pattern, speed: drive.active ? drive.speed : v.speed },
@@ -140,6 +141,93 @@
   const clampMs = (ms) => Math.round(Math.min(DRIVE_MAX_MS, Math.max(DRIVE_MIN_MS, ms)));
   const seatCount = (store) => store.state.players?.players?.length ?? 0;
   const postClock = () => post({ type: 'VOTE_CLOCK', data: voteClockOf() });
+
+  // ── Vote plan (player) ──
+  // Sets our own hand at the last moment, optionally only when the votes already
+  // counted before us are in a range. The storyteller's client locks the seat
+  // `offset` places after the nominee (0 = the next seat, the nominee last) at
+  // locked = offset + 2, using the vote it holds at that tick, and it accepts
+  // our `vote` frames until then. So we act at locked = offset + 1 (the hand is
+  // pointing at us) and have one tick for the frame to get there.
+  // mode: 'up' | 'down' | 'range' (up iff min ≤ counted ≤ max, null = no bound).
+  // status: armed → done | missed | cancelled (we touched the hand ourselves).
+  // Only for the nomination it was made in; lives only in this page.
+  let votePlan = null; // { mode, min, max, nomKey, status, value, counted }
+  let castingOwnVote = false;
+  const nomKeyOf = (v) => (Array.isArray(v?.nomination) ? v.nomination.join('>') : null);
+
+  // Our seat, how far after the nominee it is, and the votes locked before it
+  // (summed like the app's own running count: multipliers and spent ghost votes included).
+  const mySeatInfo = (store) => {
+    const v = store.state.vote;
+    const players = store.state.players?.players ?? [];
+    const n = players.length;
+    const myId = getMyUserId();
+    const seat = myId == null ? -1 : players.findIndex(p => p?.id != null && String(p.id) === String(myId));
+    if (seat < 0 || !Array.isArray(v?.nomination) || !n) return null;
+    const nominee = v.nomination[1];
+    const offset = (seat - 1 + n - nominee) % n;
+    const lockedBefore = Math.min(offset, Math.max(0, (v.locked ?? 0) - 1));
+    let counted = 0;
+    for (let j = 0; j < lockedBefore; j++) counted += Number(v.votes?.[(nominee + 1 + j) % n]) || 0;
+    // Same "needed" players see: majority (of everyone for a traveller), or one more than today's best.
+    const nomineeIsTraveller = players[nominee]?.role?.team === 'traveller';
+    const pool = nomineeIsTraveller ? n : players.filter(p => !p?.status?.includes?.('dead')).length;
+    const needed = Math.max(Math.ceil(pool / 2), (v.highscore ?? 0) + 1);
+    // botc.app's canVote: a dead player who spent their ghost vote can't raise
+    // (except for a traveller nominee, a Banshee, or with a living Voudon).
+    const me = players[seat];
+    const voudon = players.some(p => p?.role?.id === 'voudon' && !p?.status?.includes?.('dead'));
+    const voteless = !!me?.status?.includes?.('voteless') && !nomineeIsTraveller && me?.role?.id !== 'banshee' && !voudon && !v.votes?.[seat];
+    return { seat, offset, counted, needed, voteless, hand: Number(v.votes?.[seat]) || 0 };
+  };
+
+  const checkVotePlan = (store) => {
+    if (!votePlan) return;
+    const v = store.state.vote;
+    if (nomKeyOf(v) !== votePlan.nomKey) { votePlan = null; return; }
+    // The storyteller reset the clock for a recount: the plan gets another go.
+    if ((votePlan.status === 'done' || votePlan.status === 'missed') && (v.locked ?? 0) <= 0) votePlan.status = 'armed';
+    if (votePlan.status !== 'armed') return;
+    const me = mySeatInfo(store);
+    if (!me || typeof v.locked !== 'number') return;
+    if (v.locked > me.offset + 1) { votePlan.status = 'missed'; return; }
+    if (v.locked !== me.offset + 1) return;
+    const { mode, min, max } = votePlan;
+    const up = mode === 'up' || (mode === 'range' && (min == null || me.counted >= min) && (max == null || me.counted <= max));
+    const value = up && !me.voteless ? 1 : 0;
+    Object.assign(votePlan, { status: 'done', value, counted: me.counted });
+    if (me.hand !== value) {
+      castingOwnVote = true;
+      try { store.commit('vote/castVote', { index: me.seat, value }); }
+      finally { castingOwnVote = false; }
+    }
+  };
+
+  const setVotePlan = (plan) => {
+    const store = getStore();
+    const v = store?.state?.vote;
+    const bound = (x) => (x === '' || x == null || !Number.isFinite(Number(x)) ? null : Math.max(0, Math.floor(Number(x))));
+    votePlan = plan && ['up', 'down', 'range'].includes(plan.mode) && nomKeyOf(v)
+      ? { mode: plan.mode, min: bound(plan.min), max: bound(plan.max), nomKey: nomKeyOf(v), status: 'armed', value: null, counted: null }
+      : null;
+    if (store) checkVotePlan(store);
+    postClock();
+  };
+
+  const votePlanOf = (store) => {
+    const me = mySeatInfo(store);
+    const plan = votePlan && votePlan.nomKey === nomKeyOf(store.state.vote) ? votePlan : null;
+    return {
+      canPlan: !!me && !store.getters?.['user/isStoryteller'],
+      counted: me?.counted ?? 0,
+      needed: me?.needed ?? null,
+      voteless: !!me?.voteless,
+      // Seats still to be counted before ours (0 = the hand is on us).
+      seatsBefore: me && typeof store.state.vote.locked === 'number' ? Math.max(0, me.offset + 1 - Math.max(0, store.state.vote.locked)) : null,
+      plan: plan && { mode: plan.mode, min: plan.min, max: plan.max, status: plan.status, value: plan.value, counted: plan.counted },
+    };
+  };
 
   // Non-internal commit: the app's socket layer turns it into a `lock` frame,
   // locking that seat's vote with its modifiers (ghost vote spent, Banshee…).
@@ -661,7 +749,14 @@
       if (CONN_MUTATIONS.has(mutation.type)) postConn();
       // Vote clock ticks go out on their own, undebounced — a full state
       // rebuild per tick would be wasted work and lag the hand.
-      if (mutation.type.startsWith('vote/')) post({ type: 'VOTE_CLOCK', data: voteClockOf() });
+      if (mutation.type.startsWith('vote/')) {
+        // Our own hand moved by anything but the plan (the app's button, space,
+        // swipe): the player has taken over, so the plan stands down.
+        if (mutation.type === 'vote/castVote' && !castingOwnVote && !mutation.payload?.isInternal
+          && votePlan?.status === 'armed' && mutation.payload?.index === mySeatInfo(store)?.seat) votePlan.status = 'cancelled';
+        checkVotePlan(store);
+        post({ type: 'VOTE_CLOCK', data: voteClockOf() });
+      }
       // Voice channels and text messages, as the app itself applied them. Same
       // events the WebSocket hook reads off the wire, but these don't depend on
       // the hook having caught the socket (or on the socket being a WebSocket at
@@ -774,6 +869,9 @@
     }
     if (event.data?.type === 'VOTE_DRIVE') {
       try { handleVoteDrive(event.data); } catch { /* page not ready or store unavailable */ }
+    }
+    if (event.data?.type === 'VOTE_PLAN') {
+      try { setVotePlan(event.data.plan); } catch { /* page not ready or store unavailable */ }
     }
     if (event.data?.type === 'PAUSE_TIMER') {
       try {

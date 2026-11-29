@@ -149,15 +149,16 @@ async function checkConnection() {
   }
 }
 
-// ── End-of-game screenshot ────────────────────────────────────────────────
+// ── Screenshot ────────────────────────────────────────────────────────────
 
 // Only hides things, never moves or resizes them: token size, camera size and
 // grimoire offset are user settings applied through Vue-generated CSS
 // variables, so the circle must render exactly as the user has it. opacity
 // rather than visibility because several children set visibility: visible
 // themselves; transition: none so fade-outs are finished before the capture.
-// Seat avatars stay — camera feeds are switched off through the app's own
-// settings instead (setCameraFeeds), so seats fall back to their avatar art.
+// Seat avatars stay — camera feeds, if asked to go, are switched off through the
+// app's own settings instead (setCameraFeeds), so seats fall back to their avatar art.
+// The reveal dialog only exists at the end of a game; the rule is a no-op otherwise.
 const SCREENSHOT_CSS = `
 #reveal .info.overlay { display: none !important; }
 #grimoire > #left,
@@ -183,20 +184,21 @@ function setCameraFeeds(show, restore) {
   return prev;
 }
 
-// Captures the botc.app tab with the reveal dialog, cameras and side panels
-// hidden, so only the circle and the "<team> has won!" banner remain.
+// Captures the botc.app tab with side panels (and the reveal dialog, at the
+// end of a game) hidden, so only the circle remains — with the "<team> has
+// won!" banner once there is one. Cameras go too unless hideCameras is false.
 // captureVisibleTab only sees a window's active tab, so the botc.app tab is
 // brought forward for the capture and the previously active tab restored.
-async function takeEndScreenshot() {
+async function takeScreenshot({ hideCameras = true } = {}) {
   const tabs = await chrome.tabs.query({ url: 'https://botc.app/play*' });
   const tab = await pickBridgeTab(tabs);
   if (!tab) throw new Error('No botc.app game tab is open.');
 
   const [previous] = await chrome.tabs.query({ windowId: tab.windowId, active: true });
   const target = { tabId: tab.id };
-  const [{ result: prevVideo } = {}] = await chrome.scripting.executeScript({
-    target, world: 'MAIN', func: setCameraFeeds, args: [false, null],
-  });
+  const [{ result: prevVideo } = {}] = hideCameras
+    ? await chrome.scripting.executeScript({ target, world: 'MAIN', func: setCameraFeeds, args: [false, null] })
+    : [];
   await chrome.scripting.insertCSS({ target, css: SCREENSHOT_CSS });
   try {
     if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
@@ -750,13 +752,13 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.runtime.onInstalled.addListener(() => { connectToTabs(); });
 chrome.runtime.onStartup.addListener(() => { connectToTabs(); });
 
-// Storyteller commands relayed verbatim to the active botc.app tab's bridge.
+// Companion commands (storyteller, and the player's VOTE_PLAN) relayed verbatim to the active botc.app tab's bridge.
 const COMPANION_COMMANDS = new Set([
   'SEND_SIGNAL', 'SET_TIMER', 'PAUSE_TIMER', 'VOTE_DRIVE', 'SHUT_UP', 'SET_HIGHSCORE', 'END_GAME', 'GONG',
   'ADD_SEAT', 'SHUFFLE_SEATS', 'REMOVE_EMPTY_SEATS',
   'BECOME_STORYTELLER', 'STEP_DOWN_STORYTELLER', 'LOAD_CUSTOM_SCRIPT',
   'NEXT_PHASE', 'NOMINATE', 'REMOVE_SEAT', 'CLEAR_GRIMOIRE', 'SET_PLAYER_PROPERTY', 'SYNC_REMINDER',
-  'JOIN_CHANNEL',
+  'JOIN_CHANNEL', 'VOTE_PLAN',
 ]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -839,7 +841,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'TAKE_SCREENSHOT') {
-    takeEndScreenshot()
+    takeScreenshot({ hideCameras: message.hideCameras !== false })
       .then(dataUrl => sendResponse({ dataUrl }))
       .catch(e => sendResponse({ error: String(e?.message ?? e) }));
     return true;

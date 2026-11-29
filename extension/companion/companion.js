@@ -87,6 +87,12 @@ const ICON_SVG = {
   logHand: _svg(12, '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"></path><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>'),
   logChat: _svg(12, '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>'),
   logMoon: _svg(12, '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path>'),
+  logSun: _svg(12, '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>'),
+  users: _svg(13, '<circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20a6.5 6.5 0 0 1 13 0"></path><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.2A6.5 6.5 0 0 1 21.5 20"></path>'),
+  heart: _svg(13, '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"></path>'),
+  scroll: _svg(13, '<path d="M4 4h12a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"></path><path d="M8 9h7M8 13h7"></path>'),
+  camera: _svg(13, '<path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle>'),
+  cameraOff: _svg(13, '<path d="M3 3l18 18M9.5 5H15l2 3h3v9.5M17.5 19H4V8h3"></path><path d="M9.9 10.9a3.5 3.5 0 0 0 4.9 4.9"></path>'),
   logMail: _svg(12, '<rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m3 7 9 6 9-6"></path>'),
   logWarn: _svg(12, '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4M12 17h.01"></path>'),
   thumbUp: _svg(13, '<path d="M7 10v11M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 7A2 2 0 0 1 17.5 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9z"></path>'),
@@ -117,6 +123,38 @@ const dn = (name) => {
   return chars.length > 20 ? chars.slice(0, 20).join('') + '…' : (name ?? '');
 };
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// botc.app sends chat text already HTML-escaped (&quot; etc.); undo that
+// before escaping it ourselves.
+const decodeEntities = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|quot|amp|lt|gt|apos|#39);/gi, (m, e) => {
+  const named = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" }[e.toLowerCase()];
+  if (named) return named;
+  const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+  return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+});
+
+// Chat text from botc.app is escaped text plus links, which arrive as
+// <a href="https://botc.app/external?link=…">…</a>. Keep those as real links
+// (to the target itself, not botc.app's redirect) and escape everything else.
+function messageHtml(text) {
+  const txt = (t) => esc(decodeEntities(t));
+  const re = /<a\s[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let out = '', last = 0, m;
+  while ((m = re.exec(text))) {
+    out += txt(text.slice(last, m.index));
+    last = re.lastIndex;
+    let url = null;
+    try {
+      const u = new URL(m[1].replace(/&amp;/g, '&'));
+      const target = u.hostname.endsWith('botc.app') && u.pathname === '/external' ? new URL(u.searchParams.get('link') ?? '') : u;
+      if (/^https?:$/.test(target.protocol)) url = target.href;
+    } catch { /* not a URL — show as text */ }
+    out += url
+      ? `<a class="msg-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${txt(m[2].replace(/<[^>]*>/g, ''))}</a>`
+      : txt(m[0]);
+  }
+  return out + txt(text.slice(last));
+}
 
 // Bundled data from extension/data/ scripts (guarded in case scripts fail to load)
 const _roles = () => (typeof BOTC_ROLES !== 'undefined' ? BOTC_ROLES : []);
@@ -210,7 +248,8 @@ function syncPlayerMetaFromGrimoire() {
     let meta = playerMeta[name];
 
     if (player.roleId) {
-      const roleObj = (currentState.roles ?? []).find(r => r.id === player.roleId);
+      const roleObj = (currentState.roles ?? []).find(r => r.id === player.roleId)
+        ?? _roles().find(r => r.id === _normalizeId(player.roleId)); // travellers aren't on the script
       playerMeta[name] = {
         ...(meta ?? {}),
         roleId: player.roleId,
@@ -261,25 +300,32 @@ function renderState(state) {
   }
   const phase = state.phase ? phaseLabel(state.phase) : '—';
   const phaseBadge = document.getElementById('phase-badge');
+  const isNight = state.phase % 2 === 1;
   phaseBadge.textContent = phase;
-  phaseBadge.className = 'badge ' + (state.phase % 2 === 1 ? 'night' : 'day');
+  phaseBadge.className = 'badge ' + (isNight ? 'night' : 'day');
 
-  document.getElementById('session-id').textContent = state.session ? `· ${state.session}` : '';
-  const gameEnded = (state.history ?? []).some(h => h.type === 'end');
-  document.getElementById('screenshot-btn')?.style.setProperty('display', gameEnded ? '' : 'none');
+  document.getElementById('session-id').textContent = state.session ?? '';
 
   const stNames = state.storytellerNames ?? [];
   const stEl = document.getElementById('header-storytellers');
   if (stEl) {
     stEl.innerHTML = stNames.length
-      ? stNames.map(n => `<span class="chat-st header-st" data-player="${esc(n)}">${esc(dn(n))}</span>`).join('<span class="header-st-sep">, </span>')
+      ? `<span class="header-st-icon" title="Storyteller">${ICON_SVG.storyteller}</span>` + stNames.map(n => `<span class="chat-st header-st" data-player="${esc(n)}">${esc(dn(n))}</span>`).join('<span class="header-st-sep">, </span>')
       : '';
   }
 
   const alive = state.players.filter(p => !p.isDead).length;
-  document.getElementById('stat-players').textContent = `${state.players.length} players`;
-  document.getElementById('stat-alive').textContent = `${alive} alive`;
-  document.getElementById('stat-edition').textContent = state.edition?.edition?.name ?? '';
+  const travellers = state.players.filter(p => p.team === 'traveller').length;
+  const seated = state.players.length - travellers;
+  const playersEl = document.getElementById('stat-players');
+  playersEl.innerHTML = `${ICON_SVG.users}<b>${seated}</b>${travellers ? `<span class="stat-sub">+${travellers}</span>` : ''}`;
+  playersEl.title = `${seated} players${travellers ? ` + ${travellers} traveller${travellers > 1 ? 's' : ''}` : ''}`;
+  const aliveEl = document.getElementById('stat-alive');
+  aliveEl.innerHTML = `${ICON_SVG.heart}<b>${alive}</b> alive`;
+  aliveEl.title = `${alive} of ${state.players.length} alive`;
+  updateHeaderVotes();
+  const edition = state.edition?.edition?.name ?? '';
+  document.getElementById('stat-edition').innerHTML = edition ? `${ICON_SVG.scroll}<span>${esc(edition)}</span>` : '';
 
   applyHighlights(); applyPinnedHighlights();
   renderSignalPlayers();
@@ -755,7 +801,7 @@ function renderMessages() {
     const senderSpan = formatParticipant(msg.senderId);
     const recipientSpan = msg.recipientId ? formatParticipant(msg.recipientId) : null;
     const bodyHtml = msg.message !== null
-      ? `<div class="msg-body">${esc(msg.message)}</div>`
+      ? `<div class="msg-body">${messageHtml(msg.message)}</div>`
       : `<div class="msg-body msg-private-hint">${msg.length ? `${msg.length} chars` : 'private message'}</div>`;
     li.innerHTML = `
       <div class="msg-header">
@@ -849,11 +895,11 @@ function buildPlayerEvents(name) {
     const badge = isPrivate ? ICON_SVG.logLock : ICON_SVG.logPublic;
     if (msg.senderName === name) {
       const to = msg.recipientId ? formatParticipant(msg.recipientId) : '<span class="ptl-msg-public">public</span>';
-      const body = msg.message ? `<span class="ptl-msg-body">${esc(msg.message)}</span>` : `<span class="ptl-msg-body">${msg.length ?? '?'} chars</span>`;
+      const body = msg.message ? `<span class="ptl-msg-body">${messageHtml(msg.message)}</span>` : `<span class="ptl-msg-body">${msg.length ?? '?'} chars</span>`;
       events.push({ ts: msg.ts, type: 'msg-sent', label: `${badge} → ${to} ${body}` });
     } else if (msg.recipientName === name) {
       const from = formatParticipant(msg.senderId);
-      const body = msg.message ? `<span class="ptl-msg-body">${esc(msg.message)}</span>` : `<span class="ptl-msg-body">${msg.length ?? '?'} chars</span>`;
+      const body = msg.message ? `<span class="ptl-msg-body">${messageHtml(msg.message)}</span>` : `<span class="ptl-msg-body">${msg.length ?? '?'} chars</span>`;
       events.push({ ts: msg.ts, type: 'msg-received', label: `${badge} ${from} ${body}` });
     }
   }
@@ -3050,6 +3096,265 @@ function closeInteractionsPanel() {
   overlay.addEventListener('transitionend', () => { if (!interactionsOpen) overlay.classList.remove('open'); }, { once: true });
 }
 
+// ── Screenshots & gallery ──
+// Anyone can shoot the botc.app grimoire at any time; shots go to the gallery
+// (IndexedDB, see data/companionDb.js) tagged with the game they were taken
+// in — botc.app's 'start' history entry id — so a match history can pick them up.
+const SHOT_HIDE_CAMS_KEY = 'botc.screenshotHideCameras';
+let shotHideCameras = true;
+try { shotHideCameras = localStorage.getItem(SHOT_HIDE_CAMS_KEY) !== '0'; } catch { /* ignore */ }
+let galleryOpen = false;
+let galleryUrls = [];
+
+// The game in progress (or last ended) in this session, from botc.app's history.
+function currentGameInfo() {
+  const history = currentState?.history ?? [];
+  let start = null;
+  for (const h of history) if (h?.type === 'start') start = h;
+  const end = start ? history.find(h => h?.type === 'end' && (h.time ?? 0) >= (start.time ?? 0)) : null;
+  return {
+    gameId: start?.id ?? null,
+    gameStartTs: start?.time ?? null,
+    ended: !!end,
+    isEvilWin: end ? !!end.data?.isEvilWin : null,
+  };
+}
+
+async function makeThumb(blob, width = 360) {
+  const bmp = await createImageBitmap(blob);
+  const scale = Math.min(1, width / bmp.width);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close?.();
+  return new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.8));
+}
+
+async function takeScreenshot() {
+  // captureVisibleTab needs <all_urls> (botc.app host access isn't enough);
+  // it's optional so the extension only holds it once the user agrees. The
+  // request must run inside the click; when already granted it resolves at once.
+  let granted = false;
+  try { granted = await chrome.permissions.request({ origins: ['<all_urls>'] }); } catch { /* dummy mode */ }
+  if (!granted) { alert('Screenshot needs permission to capture the botc.app tab.'); return false; }
+  const res = await new Promise(r => sendBg({ type: 'TAKE_SCREENSHOT', hideCameras: shotHideCameras }, r));
+  if (!res?.dataUrl) { alert(`Screenshot failed: ${res?.error ?? 'no response from the extension (reload it?)'}`); return false; }
+  try {
+    const image = await (await fetch(res.dataUrl)).blob();
+    const st = currentState ?? {};
+    await CompanionDb.addScreenshot({
+      id: crypto.randomUUID(),
+      ts: Date.now(),
+      image,
+      thumb: await makeThumb(image),
+      session: st.session ?? null,
+      phase: st.phase ? phaseLabel(st.phase) : null,
+      edition: st.edition?.edition?.name ?? null,
+      storytellers: [...(st.storytellerNames ?? [])],
+      ...currentGameInfo(),
+    });
+  } catch (e) {
+    alert(`Couldn't save the screenshot: ${e?.message ?? e}`);
+    return false;
+  }
+  if (galleryOpen) renderGallery();
+  return true;
+}
+
+function shotFileName(shot) {
+  const stamp = new Date(shot.ts).toISOString().slice(0, 16).replace(/[T:]/g, '-');
+  return `botc-${shot.session ? `${shot.session}-` : ''}${stamp}.png`.replace(/[^\w.-]+/g, '_');
+}
+
+async function downloadShot(id) {
+  const shot = await CompanionDb.getScreenshot(id);
+  if (!shot?.image) return;
+  const url = URL.createObjectURL(shot.image);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = shotFileName(shot);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function openLightbox(id) {
+  const shot = await CompanionDb.getScreenshot(id);
+  if (!shot?.image) return;
+  const box = document.getElementById('gallery-lightbox');
+  const img = document.getElementById('gallery-lightbox-img');
+  if (img.src) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(shot.image);
+  document.getElementById('gallery-lightbox-caption').textContent =
+    [shot.edition, shot.session, shot.phase, new Date(shot.ts).toLocaleString()].filter(Boolean).join(' · ');
+  box.hidden = false;
+}
+
+function closeLightbox() {
+  const box = document.getElementById('gallery-lightbox');
+  if (box.hidden) return false;
+  box.hidden = true;
+  const img = document.getElementById('gallery-lightbox-img');
+  if (img.src) { URL.revokeObjectURL(img.src); img.removeAttribute('src'); }
+  return true;
+}
+
+async function renderGallery() {
+  const body = document.getElementById('gallery-body');
+  let shots = [];
+  try { shots = await CompanionDb.listScreenshots(); }
+  catch (e) { body.innerHTML = `<p class="gallery-empty">Couldn't open the gallery: ${esc(String(e?.message ?? e))}</p>`; return; }
+  galleryUrls.forEach(u => URL.revokeObjectURL(u));
+  galleryUrls = [];
+  if (!shots.length) {
+    body.innerHTML = '<p class="gallery-empty">No screenshots yet. Take one from the ☰ menu in the top-right corner.</p>';
+    return;
+  }
+  // One group per game (shots outside a game: per session), newest first.
+  const groups = new Map();
+  for (const s of shots) {
+    const key = s.gameId ? `g:${s.gameId}` : `s:${s.session ?? ''}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const fmtDate = (ts) => new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtTime = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  body.innerHTML = [...groups.values()].map(list => {
+    const first = list[list.length - 1];
+    const end = list.find(s => s.ended);
+    const result = end ? `<span class="gallery-result ${end.isEvilWin ? 'evil' : 'good'}">${end.isEvilWin ? 'Evil' : 'Good'} won</span>` : '';
+    const title = [first.edition ?? (first.gameId ? 'Game' : 'Outside a game'), first.session].filter(Boolean).map(esc).join(' · ');
+    const items = list.map(s => {
+      const url = s.thumb ? URL.createObjectURL(s.thumb) : '';
+      if (url) galleryUrls.push(url);
+      return `<figure class="gallery-item" data-shot="${esc(s.id)}">
+        <button class="gallery-thumb" data-shot-open title="View">${url ? `<img src="${url}" alt="" loading="lazy" />` : ''}</button>
+        <figcaption><span>${esc([s.phase, fmtTime(s.ts)].filter(Boolean).join(' · '))}</span>
+          <span class="gallery-actions"><button class="link-btn" data-shot-download title="Download">Download</button><button class="link-btn link-btn-muted" data-shot-delete title="Delete">Delete</button></span>
+        </figcaption>
+      </figure>`;
+    }).join('');
+    return `<section class="gallery-group"><h3><span>${title}</span><span class="gallery-date">${fmtDate(first.gameStartTs ?? first.ts)}</span>${result}</h3><div class="gallery-grid">${items}</div></section>`;
+  }).join('');
+}
+
+function openGallery() {
+  galleryOpen = true;
+  const overlay = document.getElementById('gallery-overlay');
+  renderGallery();
+  overlay.classList.add('open');
+  document.getElementById('gallery-panel').classList.add('open');
+  requestAnimationFrame(() => overlay.classList.add('visible'));
+}
+
+function closeGallery() {
+  galleryOpen = false;
+  closeLightbox();
+  document.getElementById('gallery-panel').classList.remove('open');
+  const overlay = document.getElementById('gallery-overlay');
+  overlay.classList.remove('visible');
+  overlay.addEventListener('transitionend', () => { if (!galleryOpen) overlay.classList.remove('open'); }, { once: true });
+}
+
+document.getElementById('gallery-close').addEventListener('click', closeGallery);
+document.getElementById('gallery-overlay').addEventListener('click', closeGallery);
+
+// The header's ☰ menu (top right): screenshot, gallery, interactions, sessions.
+function placeHeaderPopup(popup, btn) {
+  // Fixed under the button, right-aligned to it but kept on screen — the header
+  // wraps, so the button can end up anywhere along the row.
+  const rect = btn.getBoundingClientRect();
+  const left = Math.max(8, Math.min(rect.right - popup.offsetWidth, window.innerWidth - popup.offsetWidth - 8));
+  popup.style.top = `${rect.bottom + 6}px`;
+  popup.style.left = `${left}px`;
+}
+
+// ── Screenshot popup (from the ☰ menu): camera choice and Capture ──
+function setShotStatus(html) {
+  document.getElementById('shot-status').innerHTML = html;
+}
+
+let shotOpen = false;
+function setShotPopup(open) {
+  if (open === shotOpen) return;
+  shotOpen = open;
+  const overlay = document.getElementById('shot-overlay');
+  document.getElementById('shot-panel').classList.toggle('open', open);
+  if (open) {
+    document.getElementById('shot-hide-cameras').checked = shotHideCameras;
+    setShotStatus('');
+    overlay.classList.add('open');
+    requestAnimationFrame(() => overlay.classList.add('visible'));
+  } else {
+    overlay.classList.remove('visible');
+    overlay.addEventListener('transitionend', () => { if (!shotOpen) overlay.classList.remove('open'); }, { once: true });
+  }
+}
+
+function setMainMenu(open) {
+  const popup = document.getElementById('main-menu');
+  const btn = document.getElementById('menu-btn');
+  popup.classList.toggle('open', open);
+  btn.classList.toggle('open', open);
+  btn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  placeHeaderPopup(popup, btn);
+}
+
+(() => {
+  const btn = document.getElementById('menu-btn');
+  const popup = document.getElementById('main-menu');
+  btn.addEventListener('click', () => setMainMenu(!popup.classList.contains('open')));
+  document.addEventListener('click', (e) => {
+    const path = e.composedPath();
+    if (!path.includes(popup) && !path.includes(btn)) setMainMenu(false);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setMainMenu(false); setShotPopup(false); } });
+  window.addEventListener('resize', () => setMainMenu(false));
+  document.getElementById('shot-overlay').addEventListener('click', () => setShotPopup(false));
+  // Items that open a panel close the menu; the screenshot stays to show "Saved".
+  for (const id of ['shot-gallery', 'interactions-btn', 'preview-btn']) {
+    document.getElementById(id).addEventListener('click', () => setMainMenu(false));
+  }
+  document.getElementById('shot-take').addEventListener('click', () => { setMainMenu(false); setShotPopup(true); });
+  document.getElementById('shot-gallery').addEventListener('click', openGallery);
+  document.getElementById('shot-close').addEventListener('click', () => setShotPopup(false));
+  document.getElementById('shot-capture').addEventListener('click', async (e) => {
+    const capture = e.currentTarget;
+    const label = capture.querySelector('span');
+    capture.disabled = true;
+    label.textContent = 'Capturing…';
+    setShotStatus('');
+    try {
+      if (await takeScreenshot()) setShotStatus('Saved');
+    } finally {
+      capture.disabled = false;
+      label.textContent = 'Capture';
+    }
+  });
+  document.getElementById('shot-open-gallery').addEventListener('click', () => { setShotPopup(false); openGallery(); });
+  document.getElementById('shot-hide-cameras').addEventListener('change', (e) => {
+    shotHideCameras = e.target.checked;
+    try { localStorage.setItem(SHOT_HIDE_CAMS_KEY, shotHideCameras ? '1' : '0'); } catch { /* ignore */ }
+  });
+})();
+document.getElementById('gallery-body').addEventListener('click', async (e) => {
+  const id = e.target.closest('[data-shot]')?.dataset.shot;
+  if (!id) return;
+  if (e.target.closest('[data-shot-open]')) openLightbox(id);
+  else if (e.target.closest('[data-shot-download]')) downloadShot(id);
+  else if (e.target.closest('[data-shot-delete]')) {
+    if (!confirm('Delete this screenshot? It can’t be undone.')) return;
+    await CompanionDb.deleteScreenshot(id);
+    renderGallery();
+  }
+});
+document.getElementById('gallery-lightbox').addEventListener('click', closeLightbox);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !galleryOpen) return;
+  if (!closeLightbox()) closeGallery();
+});
+
 document.getElementById('interactions-btn').addEventListener('click', openInteractionsPanel);
 document.getElementById('ix-close').addEventListener('click', closeInteractionsPanel);
 document.getElementById('interactions-overlay').addEventListener('click', closeInteractionsPanel);
@@ -3468,26 +3773,6 @@ function initSignalPanel() {
     if (!marked) return;
     const value = marked.status.filter(s => s !== 'marked');
     sendBg({ type: 'SET_PLAYER_PROPERTY', seat: marked.seat, property: 'status', value });
-  });
-  document.getElementById('screenshot-btn')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    // captureVisibleTab needs <all_urls> (botc.app host access isn't enough);
-    // it's optional so the extension only holds it once the user agrees. The
-    // request must run inside the click; when already granted it resolves at once.
-    let granted = false;
-    try { granted = await chrome.permissions.request({ origins: ['<all_urls>'] }); } catch { /* dummy mode */ }
-    if (!granted) { alert('Screenshot needs permission to capture the botc.app tab.'); return; }
-    btn.disabled = true;
-    sendBg({ type: 'TAKE_SCREENSHOT' }, (res) => {
-      btn.disabled = false;
-      if (!res?.dataUrl) { alert(`Screenshot failed: ${res?.error ?? 'no response from the extension (reload it?)'}`); return; }
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-');
-      const session = currentState?.session ? `${currentState.session}-` : '';
-      const a = document.createElement('a');
-      a.href = res.dataUrl;
-      a.download = `botc-${session}${stamp}.png`;
-      a.click();
-    });
   });
   document.getElementById('clear-grimoire-btn')?.addEventListener('click', () => {
     if (!confirm('Clear the grimoire? This removes all roles, reminders, and status from every player.')) return;
@@ -5031,6 +5316,7 @@ function sendVoteDrive(action, extra = {}) {
 
 function updateVoteDrive() {
   updateVoteTarget();
+  updateVotePlan();
   updateNomSetup();
   const el = document.getElementById('vote-drive');
   if (!el) return;
@@ -5190,7 +5476,19 @@ function setVotesToExecute(k) {
   sendBg({ type: 'SET_HIGHSCORE', value: k > m ? k - 1 : 0 });
 }
 
+// Header: votes an execution needs, while it's day.
+function updateHeaderVotes() {
+  const el = document.getElementById('stat-votes');
+  if (!el) return;
+  const day = currentState?.phase && currentState.phase % 2 === 0 && currentState.players?.length;
+  if (!day) { el.innerHTML = ''; return; }
+  let k;
+  try { k = votesToExecute(); } catch { k = majorityNow(); } // vote clock not set up yet on the first render
+  el.innerHTML = `${ICON_SVG.logHand}<b>${k}</b> to execute`;
+}
+
 function updateVoteTarget() {
+  updateHeaderVotes();
   const el = document.getElementById('vote-target');
   if (!el) return;
   const show = !!voteClock && amIStoryteller() && (currentState?.players?.length ?? 0) > 0;
@@ -5245,6 +5543,69 @@ function wireVoteTarget() {
   document.getElementById('vt-type')?.addEventListener('change', (e) => sendVoteDrive('type', { value: e.target.value }));
 }
 wireVoteTarget();
+
+// ── Vote plan (player) ──
+// The bridge sets our hand when the clock hand points at us, one tick before
+// our vote locks (see the vote plan in page-bridge.js); this only arms it and
+// shows how it went. "If…" raises only when the votes counted before us are
+// within [min, max], blank meaning no bound.
+function sendVotePlan(mode) {
+  const plan = mode ? { mode, min: document.getElementById('vp-min').value, max: document.getElementById('vp-max').value } : null;
+  sendBg({ type: 'VOTE_PLAN', plan });
+}
+
+function updateVotePlan() {
+  const el = document.getElementById('vote-plan');
+  if (!el) return;
+  const vp = voteClock?.votePlan;
+  const show = !!voteClock?.nomination && !!vp?.canPlan && viewRole === 'player';
+  el.hidden = !show;
+  if (!show) return;
+  const plan = vp.plan;
+  const mode = plan?.status === 'armed' ? plan.mode : '';
+  el.querySelectorAll('[data-vp-mode]').forEach(b => {
+    b.classList.toggle('toggle-btn-active', b.dataset.vpMode === mode);
+  });
+  // Secret vote: other hands can't be seen, so there's nothing to count.
+  const rangeBtn = el.querySelector('[data-vp-mode="range"]');
+  rangeBtn.disabled = !!voteClock.isHidden;
+  rangeBtn.title = voteClock.isHidden ? 'Secret vote: the votes before you can’t be seen'
+    : 'Raise only if the votes counted before you are in a range, otherwise lower';
+  const rangeShown = plan?.mode === 'range' && !voteClock.isHidden;
+  document.getElementById('vp-range').hidden = !rangeShown;
+  for (const [id, key] of [['vp-min', 'min'], ['vp-max', 'max']]) {
+    const input = document.getElementById(id);
+    if (rangeShown && document.activeElement !== input) input.value = plan[key] ?? '';
+  }
+
+  const status = document.getElementById('vp-status');
+  const tally = voteClock.isHidden ? '' : `${vp.counted} counted before you · ${vp.needed} to execute`;
+  let text = tally;
+  if (plan?.status === 'armed') {
+    text = vp.seatsBefore > 0 ? `Decides when the clock hand reaches you (${vp.seatsBefore} seat${vp.seatsBefore === 1 ? '' : 's'} to go)` : 'Deciding…';
+    if (tally) text += ` · ${tally}`;
+    if (vp.voteless && plan.mode !== 'down') text += ' · your ghost vote is spent, so your hand stays down';
+  } else if (plan?.status === 'done') {
+    text = `${plan.value ? 'Raised your hand' : 'Lowered your hand'}${voteClock.isHidden ? '' : ` · ${plan.counted} counted before you`}`;
+  } else if (plan?.status === 'missed') {
+    text = 'The clock hand passed you before the plan could act';
+  } else if (plan?.status === 'cancelled') {
+    text = 'You changed your hand yourself, so the plan stopped';
+  }
+  status.textContent = text;
+  status.classList.toggle('vp-armed', plan?.status === 'armed');
+}
+
+function wireVotePlan() {
+  document.querySelectorAll('#vote-plan [data-vp-mode]').forEach(b =>
+    b.addEventListener('click', () => sendVotePlan(b.dataset.vpMode)));
+  for (const id of ['vp-min', 'vp-max']) {
+    document.getElementById(id)?.addEventListener('input', () => {
+      if (voteClock?.votePlan?.plan?.mode === 'range') sendVotePlan('range');
+    });
+  }
+}
+wireVotePlan();
 
 function renderNomHands() {
   const svg = document.getElementById('nom-hands');
@@ -7166,6 +7527,7 @@ function applyViewRole() {
   document.getElementById('script-wrap')?.style.setProperty('display', isStoryteller ? '' : 'none');
   document.getElementById('clear-grimoire-btn')?.style.setProperty('display', isStoryteller ? '' : 'none');
   document.getElementById('notes-section')?.style.setProperty('display', isStoryteller ? 'none' : '');
+  updateVotePlan();
   if (!isStoryteller) { lastNotesKey = null; renderNotesGrid(); }
 }
 
@@ -7192,26 +7554,36 @@ renderTimerPresets();
 renderSignalPresets();
 initScriptLibrary();
 
-// ── Session preview ─────────────────────────────────────────────────────────
+// ── Sessions ────────────────────────────────────────────────────────────────
 // Shows who is in other botc.app sessions without joining them. botc.app puts a
 // session's language, edition, phase, storytellers, players and spectators in
 // the link-preview metadata of its /join/<name> page (what Discord shows when a
 // link is pasted), so one plain GET of that page is all it takes.
+// A session is added only while it runs and drops off by itself once it
+// stops, unless pinned; a pinned session that isn't running shrinks to a
+// dimmed line until it starts again.
 const PREVIEW_KEY = 'botc-companion-preview-sessions';
 const PREVIEW_REFRESH_MS = 30000;
+// [{ name, pinned }]. Older versions stored bare names of sessions the user
+// chose to save — those come back pinned.
 let previewSessions = (() => {
   try {
     const list = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '[]');
-    return Array.isArray(list) ? list.filter(n => typeof n === 'string' && n) : [];
+    if (!Array.isArray(list)) return [];
+    return list.map(e => (typeof e === 'string' ? { name: e, pinned: true } : e))
+      .filter(e => e && typeof e.name === 'string' && e.name)
+      .map(e => ({ name: e.name, pinned: !!e.pinned }));
   } catch { return []; }
 })();
 const previewResults = new Map(); // name → { loading, info, error, at }
-let previewChecked = null; // session open in the check overlay — saved or not
 let previewTimer = null;
+let sessionsOpen = false;
+let sessionsNotice = null; // { name, text, canPin } — the last add that didn't go in
 
 function savePreviewSessions() {
   try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(previewSessions)); } catch { /* ignore */ }
 }
+const previewEntry = (name) => previewSessions.find(e => e.name === name);
 
 // Accepts a bare session name or any botc.app link to one (/join/x, /play/x, #x).
 function previewSessionName(input) {
@@ -7261,32 +7633,62 @@ async function fetchPreview(name) {
   return parsePreviewDescription(doc.querySelector('meta[property="og:description"]')?.getAttribute('content'));
 }
 
-async function refreshPreview(name) {
-  previewResults.set(name, { ...previewResults.get(name), loading: true });
-  renderPreviewList();
+// quiet (the timer): the card keeps showing what it had until the answer is
+// in, so nothing changes on screen unless the session did. A manual refresh
+// spins its button.
+async function refreshPreview(name, { quiet = false } = {}) {
+  const prev = previewResults.get(name);
+  previewResults.set(name, { ...prev, loading: !prev?.at, spinning: !quiet });
+  renderSessions();
   let result;
   try {
     result = { info: await fetchPreview(name), at: Date.now() };
   } catch (err) {
     result = { error: err?.message || 'request failed', at: Date.now() };
   }
-  if (!previewSessions.includes(name) && previewChecked !== name) return; // removed while loading
-  previewResults.set(name, result);
-  renderPreviewList();
-}
-
-// Everything worth keeping fresh: the saved list plus the session being checked.
-function previewNames() {
-  return previewChecked && !previewSessions.includes(previewChecked) ? [previewChecked, ...previewSessions] : previewSessions;
+  const entry = previewEntry(name);
+  if (!entry) return; // removed while loading
+  // Stopped running and not pinned: it goes.
+  if (!result.error && !result.info && !entry.pinned) {
+    previewSessions = previewSessions.filter(e => e !== entry);
+    previewResults.delete(name);
+    savePreviewSessions();
+  } else {
+    previewResults.set(name, result);
+  }
+  renderSessions();
 }
 
 function refreshAllPreviews() {
-  previewNames().forEach(refreshPreview);
+  previewSessions.forEach(e => refreshPreview(e.name, { quiet: true }));
+}
+
+// Adding looks first: a running session goes straight in, one that isn't
+// running only gets a note (and the offer to pin it, to wait for it).
+async function addPreviewSession(name) {
+  sessionsNotice = null;
+  if (previewEntry(name)) { refreshPreview(name); return; }
+  sessionsNotice = { name, text: 'Checking…' };
+  renderSessions();
+  let info = null;
+  let error = null;
+  try { info = await fetchPreview(name); } catch (err) { error = err?.message || 'request failed'; }
+  if (sessionsNotice?.name !== name) return; // another add since
+  if (info) {
+    sessionsNotice = null;
+    previewSessions.unshift({ name, pinned: false });
+    previewResults.set(name, { info, at: Date.now() });
+    savePreviewSessions();
+  } else {
+    sessionsNotice = { name, text: error ? `Couldn’t reach botc.app: ${error}` : 'isn’t running right now.', canPin: !error };
+  }
+  renderSessions();
 }
 
 const PREVIEW_ICONS = {
   refresh: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>',
   close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>',
+  pin: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 4 4H6l4-4z"></path><path d="M12 14v6"></path></svg>',
 };
 
 // A seat reads "<status> <name>". The plain white circle is by far the most
@@ -7302,58 +7704,87 @@ function previewPlayerChip(entry) {
   return `<span class="pv-chip">${mark}${esc(name)}</span>`;
 }
 
-function previewSection(label, count, bodyHtml) {
-  return `<div class="pv-section">
-    <div class="pv-label">${label}${count ? ` <span class="pv-count">${esc(count)}</span>` : ''}</div>
-    ${bodyHtml}
-  </div>`;
-}
-
-// inOverlay: the card shown alone in the check overlay — it offers Save, and
-// its ✕ closes the overlay instead of removing the session from the list.
-function renderPreviewCard(name, inOverlay = false) {
-  const saved = previewSessions.includes(name);
+function renderPreviewCard(entry) {
+  const { name, pinned } = entry;
   const r = previewResults.get(name) || { loading: true };
   const info = r.info;
-  let body;
-  if (r.error) body = `<div class="pv-note pv-error">Could not fetch: ${esc(r.error)}</div>`;
-  else if (info) {
-    const seats = `${info.players.length}/${info.seats}`;
-    body = `<div class="pv-script">${esc(info.edition)}<span class="pv-sep">·</span>${esc(info.language)}</div>`
-      + previewSection('Storyteller', '', `<div class="pv-names">${info.storytellers.length ? esc(info.storytellers.join(', ')) : '<span class="pv-none">none</span>'}</div>`)
-      + previewSection('Players', seats, info.players.length
-        ? `<div class="pv-chips">${info.players.map(previewPlayerChip).join('')}</div>`
-        : '<div class="pv-names"><span class="pv-none">nobody seated</span></div>')
-      + (info.spectators.length ? previewSection('Spectators', info.spectators.length, `<div class="pv-names pv-quiet">${esc(info.spectators.join(', '))}</div>`) : '')
-      + `<div class="pv-note">${esc(info.join)}</div>`;
-  } else if (r.at) body = '<div class="pv-note">Not running right now.</div>';
-  else body = '<div class="pv-note">Loading…</div>';
-  return `<div class="pv-card${r.loading ? ' pv-loading' : ''}" data-session="${esc(name)}">
+  const here = currentState?.session === name;
+  const inactive = !info && !r.error && !!r.at;
+  const link = `<a class="pv-name" href="https://botc.app/join/${esc(encodeURIComponent(name))}" target="_blank" rel="noopener" title="Open in botc.app">${esc(name)}</a>`;
+  const pinBtn = `<button type="button" class="pv-icon-btn pv-pin${pinned ? ' on' : ''}" data-pv-action="pin" aria-pressed="${pinned}" title="${pinned ? 'Pinned: stays here while it isn’t running. Click to unpin' : 'Pin: keep it here while it isn’t running'}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(name)}">${PREVIEW_ICONS.pin}</button>`;
+  const removeBtn = `<button type="button" class="pv-icon-btn" data-pv-action="remove" title="Remove" aria-label="Remove ${esc(name)}">${PREVIEW_ICONS.close}</button>`;
+  const refreshBtn = `<button type="button" class="pv-icon-btn${r.spinning ? ' pv-spinning' : ''}" data-pv-action="refresh" title="Refresh" aria-label="Refresh ${esc(name)}">${PREVIEW_ICONS.refresh}</button>`;
+  if (inactive || (!info && !r.error)) {
+    // Only pinned sessions stay listed while not running, so there unpinning
+    // and removing are the same thing: just the ✕.
+    return `<div class="pv-card pv-compact${inactive ? ' pv-inactive' : ' pv-loading'}" data-session="${esc(name)}" title="${inactive ? 'Not running' : 'Loading…'}">
+      <div class="pv-head">${link}<span class="pv-head-actions">${refreshBtn}${inactive ? '' : pinBtn}${removeBtn}</span></div>
+    </div>`;
+  }
+  let body = '';
+  if (r.error) body = `<div class="pv-note pv-error">Couldn’t fetch: ${esc(r.error)}</div>`;
+  else {
+    const sts = info.storytellers.length ? esc(info.storytellers.join(', ')) : '<span class="pv-none">no storyteller</span>';
+    body = `<div class="pv-meta">${esc(info.edition)}<span class="pv-sep">·</span>${esc(info.language)}<span class="pv-sep">·</span><span class="pv-st" title="Storyteller">${ICON_SVG.storyteller ?? ''}${sts}</span></div>`
+      + (info.players.length
+        ? `<div class="pv-chips">${info.players.map(previewPlayerChip).join('')}${info.empty ? `<span class="pv-chip pv-chip-empty" title="Free seats">+${info.empty} free</span>` : ''}</div>`
+        : '<div class="pv-meta"><span class="pv-none">Nobody seated yet</span></div>')
+      + (info.spectators.length
+        ? `<details class="pv-spec"><summary>${info.spectators.length} spectator${info.spectators.length === 1 ? '' : 's'}</summary><div class="pv-names">${esc(info.spectators.join(', '))}</div></details>`
+        : '');
+  }
+  const seats = info ? `<span class="pv-seats" title="Players seated / seats">${info.players.length}/${info.seats}</span>` : '';
+  const action = here ? '<span class="pv-here">You’re here</span>'
+    : info ? `<button type="button" class="pv-text-btn pv-join" data-pv-action="join" title="${esc(info.join)}">Join</button>` : '';
+  return `<div class="pv-card${r.loading ? ' pv-loading' : ''}${here ? ' pv-is-here' : ''}" data-session="${esc(name)}">
     <div class="pv-head">
-      <a class="pv-name" href="https://botc.app/join/${esc(encodeURIComponent(name))}" target="_blank" rel="noopener" title="Open in botc.app">${esc(name)}</a>
+      ${link}
       ${info ? `<span class="pv-phase">${esc(info.phase)}</span>` : ''}
-      <span class="pv-head-actions">
-        ${!inOverlay || saved ? '' : '<button type="button" class="pv-text-btn" data-pv-action="save" title="Keep this session in the Sessions list">Save</button>'}
-        ${info ? `<button type="button" class="pv-text-btn pv-join" data-pv-action="join" title="Take the botc.app tab to this session">Join</button>` : ''}
-        <button type="button" class="pv-icon-btn" data-pv-action="refresh" title="Refresh" aria-label="Refresh ${esc(name)}">${PREVIEW_ICONS.refresh}</button>
-        ${inOverlay
-          ? `<button type="button" class="pv-icon-btn" data-pv-action="dismiss" title="Close" aria-label="Close">${PREVIEW_ICONS.close}</button>`
-          : `<button type="button" class="pv-icon-btn" data-pv-action="remove" title="Remove from the list" aria-label="Remove ${esc(name)}">${PREVIEW_ICONS.close}</button>`}
-      </span>
+      ${seats}
+      <span class="pv-head-actions">${action}${refreshBtn}${pinBtn}${removeBtn}</span>
     </div>
     ${body}
   </div>`;
 }
 
-function renderPreviewList() {
+function renderSessions() {
   const list = document.getElementById('preview-list');
-  if (!list) return;
-  const overlay = document.getElementById('preview-overlay');
-  overlay.style.display = previewChecked ? '' : 'none';
-  document.getElementById('preview-check').innerHTML = previewChecked ? renderPreviewCard(previewChecked, true) : '';
-  list.innerHTML = previewSessions.length
-    ? previewSessions.map(name => renderPreviewCard(name)).join('')
-    : '<div class="pv-empty">Check a session to see its phase, script, storyteller, players and spectators without joining it. Save the ones you want to keep an eye on.</div>';
+  if (!list || !sessionsOpen) return;
+  // Keep a <details> the user opened open across re-renders.
+  const openSpec = new Set([...list.querySelectorAll('.pv-card details[open]')].map(d => d.closest('.pv-card').dataset.session));
+  const n = sessionsNotice;
+  document.getElementById('preview-notice').innerHTML = n
+    ? `<span><strong>${esc(n.name)}</strong> ${esc(n.text)}</span>${n.canPin ? '<button type="button" class="link-btn" data-pv-notice="pin">Pin anyway</button>' : ''}<button type="button" class="pv-icon-btn" data-pv-notice="dismiss" aria-label="Dismiss">${PREVIEW_ICONS.close}</button>`
+    : '';
+  document.getElementById('preview-notice').hidden = !n;
+  // Running first, then the pinned ones that aren't.
+  const running = previewSessions.filter(e => { const r = previewResults.get(e.name); return !r?.at || r.info || r.error; });
+  const idle = previewSessions.filter(e => !running.includes(e));
+  // Only cards whose markup changed are replaced (a full rebuild every refresh
+  // flickers and drops hover); the whole list only when the layout changed.
+  const cards = [...running, ...idle].map(e => ({ name: e.name, html: renderPreviewCard(e) }));
+  const layout = `${running.map(e => e.name).join('\n')}\n--\n${idle.map(e => e.name).join('\n')}`;
+  if (list.dataset.layout !== layout || !previewSessions.length) {
+    list.dataset.layout = layout;
+    const html = (cs) => cs.map(c => c.html).join('');
+    list.innerHTML = previewSessions.length
+      ? html(cards.slice(0, running.length)) + (idle.length ? `<div class="pv-idle">${html(cards.slice(running.length))}</div>` : '')
+      : '<div class="pv-empty">Add a session to see its phase, script, storyteller, players and spectators without joining it. It stays here while it runs; pin it to keep it after.</div>';
+    list.querySelectorAll('.pv-card').forEach((el, i) => { el._html = cards[i]?.html; });
+  } else {
+    list.querySelectorAll('.pv-card').forEach((el, i) => {
+      const c = cards[i];
+      if (!c || el._html === c.html) return;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = c.html.trim();
+      const fresh = tpl.content.firstElementChild;
+      fresh._html = c.html;
+      el.replaceWith(fresh);
+    });
+  }
+  list.querySelectorAll('.pv-card').forEach(card => {
+    if (openSpec.has(card.dataset.session)) card.querySelector('details')?.setAttribute('open', '');
+  });
 }
 
 // Sends the open botc.app tab to the session (the background opens one if there
@@ -7366,103 +7797,85 @@ function joinPreviewSession(name) {
     return;
   }
   sendBg({ type: 'JOIN_SESSION', session: name });
-  closePreviewPopup();
+  closeSessionsPanel();
 }
 
-// Closes the check overlay. A session that was only looked at leaves no trace.
-function closePreviewCheck() {
-  if (!previewChecked) return false;
-  if (!previewSessions.includes(previewChecked)) previewResults.delete(previewChecked);
-  previewChecked = null;
-  renderPreviewList();
-  return true;
-}
-
-function closePreviewPopup() {
-  closePreviewCheck();
-  const popup = document.getElementById('preview-popup');
-  if (!popup?.classList.contains('open')) return;
-  popup.classList.remove('open');
-  const btn = document.getElementById('preview-btn');
-  btn.classList.remove('open');
-  btn.setAttribute('aria-expanded', 'false');
-  clearInterval(previewTimer);
-  previewTimer = null;
-}
-
-function openPreviewPopup() {
-  const popup = document.getElementById('preview-popup');
-  const btn = document.getElementById('preview-btn');
-  popup.classList.add('open');
-  btn.classList.add('open');
-  btn.setAttribute('aria-expanded', 'true');
-  // Fixed-positioned under the button, right-aligned to it but kept on screen —
-  // the header wraps, so the button can end up anywhere along the row.
-  const rect = btn.getBoundingClientRect();
-  const left = Math.max(8, Math.min(rect.right - popup.offsetWidth, window.innerWidth - popup.offsetWidth - 8));
-  popup.style.top = `${rect.bottom + 6}px`;
-  popup.style.left = `${left}px`;
+function openSessionsPanel() {
+  sessionsOpen = true;
+  const overlay = document.getElementById('sessions-overlay');
+  overlay.classList.add('open');
+  document.getElementById('sessions-panel').classList.add('open');
+  requestAnimationFrame(() => overlay.classList.add('visible'));
+  renderSessions();
   refreshAllPreviews();
-  renderPreviewList();
   clearInterval(previewTimer);
   previewTimer = setInterval(refreshAllPreviews, PREVIEW_REFRESH_MS);
   document.getElementById('preview-input').focus();
 }
 
-(() => {
-  const btn = document.getElementById('preview-btn');
-  const popup = document.getElementById('preview-popup');
-  const input = document.getElementById('preview-input');
-  const overlay = document.getElementById('preview-overlay');
-  if (!btn || !popup) return;
+function closeSessionsPanel() {
+  if (!sessionsOpen) return false;
+  sessionsOpen = false;
+  sessionsNotice = null;
+  clearInterval(previewTimer);
+  previewTimer = null;
+  document.getElementById('sessions-panel').classList.remove('open');
+  const overlay = document.getElementById('sessions-overlay');
+  overlay.classList.remove('visible');
+  overlay.addEventListener('transitionend', () => { if (!sessionsOpen) overlay.classList.remove('open'); }, { once: true });
+  return true;
+}
 
-  btn.addEventListener('click', () => {
-    if (popup.classList.contains('open')) closePreviewPopup();
-    else openPreviewPopup();
-  });
-  document.addEventListener('click', (e) => {
-    // A card re-renders on click (refresh/remove), detaching e.target — so test
-    // the click's original path rather than popup.contains().
-    const path = e.composedPath();
-    if (path.includes(popup) || path.includes(btn) || path.includes(overlay)) return;
-    closePreviewPopup();
-  });
-  window.addEventListener('resize', closePreviewPopup);
+(() => {
+  const input = document.getElementById('preview-input');
+  document.getElementById('preview-btn').addEventListener('click', openSessionsPanel);
+  document.getElementById('sessions-close').addEventListener('click', closeSessionsPanel);
+  document.getElementById('sessions-overlay').addEventListener('click', closeSessionsPanel);
 
   document.getElementById('preview-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const name = previewSessionName(input.value);
     if (!name) { input.select(); return; }
     input.value = '';
-    // Only a look: the session opens in its own overlay and reaches the saved
-    // list only through the Save button there.
-    previewChecked = name;
-    refreshPreview(name);
+    addPreviewSession(name);
   });
 
-  document.getElementById('preview-overlay-backdrop').addEventListener('click', closePreviewCheck);
+  document.getElementById('preview-notice').addEventListener('click', (e) => {
+    const action = e.target.closest('[data-pv-notice]')?.dataset.pvNotice;
+    if (action === 'pin' && sessionsNotice) {
+      const { name } = sessionsNotice;
+      if (!previewEntry(name)) previewSessions.push({ name, pinned: true });
+      previewResults.set(name, { at: Date.now() });
+      savePreviewSessions();
+    }
+    if (action) { sessionsNotice = null; renderSessions(); }
+  });
 
-  const onCardClick = (e) => {
+  document.getElementById('preview-list').addEventListener('click', (e) => {
     const action = e.target.closest('[data-pv-action]')?.dataset.pvAction;
     const name = e.target.closest('.pv-card')?.dataset.session;
-    if (!action || !name) return;
+    const entry = name && previewEntry(name);
+    if (!action || !entry) return;
     if (action === 'refresh') refreshPreview(name);
     if (action === 'join') joinPreviewSession(name);
-    if (action === 'dismiss') closePreviewCheck();
-    if (action === 'save' && !previewSessions.includes(name)) {
-      previewSessions.unshift(name);
+    if (action === 'pin') {
+      entry.pinned = !entry.pinned;
+      // Unpinning one that isn't running lets it go, same as any other.
+      const r = previewResults.get(name);
+      if (!entry.pinned && r?.at && !r.info && !r.error) {
+        previewSessions = previewSessions.filter(x => x !== entry);
+        previewResults.delete(name);
+      }
       savePreviewSessions();
-      if (!closePreviewCheck()) renderPreviewList(); // saving closes the overlay, back to the list
+      renderSessions();
     }
     if (action === 'remove') {
-      previewSessions = previewSessions.filter(n => n !== name);
+      previewSessions = previewSessions.filter(x => x !== entry);
       previewResults.delete(name);
       savePreviewSessions();
-      renderPreviewList();
+      renderSessions();
     }
-  };
-  document.getElementById('preview-list').addEventListener('click', onCardClick);
-  document.getElementById('preview-check').addEventListener('click', onCardClick);
+  });
 })();
 
 document.getElementById('st-role-btn')?.addEventListener('click', () => {
@@ -7483,7 +7896,7 @@ document.addEventListener('keydown', (e) => {
   closeSignalPopover();
   if (signalHistoryOpen) closeSignalHistoryPanel();
   else if (interactionsOpen && !document.getElementById('list-picker')?.contains(e.target)) closeInteractionsPanel();
-  if (!closePreviewCheck()) closePreviewPopup(); // overlay first, then the list under it
+  closeSessionsPanel();
 });
 
 document.getElementById('ws-toggle').addEventListener('click', (e) => {
@@ -7633,7 +8046,7 @@ chrome.runtime.onMessage.addListener((message) => {
     }
     else if (payload.type === 'WS_RECV' || payload.type === 'WS_SEND') { appendWsEvent(payload); }
     else if (payload.type === 'CONN') { applyConn(payload.data); }
-    else if (payload.type === 'VOTE_CLOCK') { voteClock = payload.data; updateVoteClock(); updateShutUpButton(); }
+    else if (payload.type === 'VOTE_CLOCK') { voteClock = payload.data; updateVoteClock(); updateVotePlan(); updateShutUpButton(); }
     else if (payload.type === 'STALE_BRIDGE') { showStaleBridgeBanner(); }
     return;
   }
