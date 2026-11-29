@@ -1338,17 +1338,29 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 .mrp-empty { padding: 8px; font-size: 12px; color: var(--muted); }
 .mrp-item.mrp-player:not(.mrp-dead) .mrp-name { color: var(--text); }
 
+.mrp-top { display: flex; gap: 6px; }
+.mrp-top .mrp-search { flex: 1; min-width: 0; }
+/* Clear sits beside the search, same height, so it's in reach without scrolling. */
 .mrp-clear {
-  background: none;
-  border: none;
-  color: var(--muted);
-  font-size: 11px;
-  cursor: pointer;
-  text-align: left;
-  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text2);
   font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s, border-color 0.1s;
 }
-.mrp-clear:hover { color: #e74c3c; }
+.mrp-clear .btn-icon { margin: 0; }
+.mrp-clear:hover { color: var(--evil); border-color: rgba(255,107,97,0.35); background: rgba(255,107,97,0.08); }
+.mrp-clear[hidden] { display: none; }
 
 .notes-player-name {
   padding: 12px 10px 12px 2px;
@@ -3800,6 +3812,9 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 .ix-placeholder { color: var(--muted); }
 .ix-role .tp-role-icon { width: 24px; height: 24px; object-fit: contain; flex-shrink: 0; }
 .ix-slot .ix-role { overflow: hidden; }
+.ix-slot-clear { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -4px 0 auto; flex-shrink: 0; border-radius: 6px; color: var(--muted); }
+.ix-slot-clear .btn-icon { margin: 0; }
+.ix-slot-clear:hover { color: var(--text); background: var(--surface-3); }
 #ix-swap {
   background: none;
   border: none;
@@ -3828,10 +3843,15 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
   flex-direction: column;
   gap: 10px;
 }
-.ix-empty, .ix-count { color: var(--muted); font-size: 13px; line-height: 1.5; }
-.ix-ability { color: var(--text2); font-size: 12px; line-height: 1.45; }
-.ix-ability b { color: var(--text); font-weight: 600; }
-.ix-group { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.ix-empty { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.ix-abilities { display: flex; flex-direction: column; gap: 6px; }
+.ix-ability { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; }
+.ix-ability .tp-role-icon, .ix-ability-icon-blank { width: 30px; height: 30px; object-fit: contain; flex-shrink: 0; margin-top: 1px; }
+.ix-ability-icon-blank { border-radius: 50%; background: var(--surface-3); }
+.ix-ability-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ix-ability-name { font-size: 12px; font-weight: 600; }
+.ix-ability-text { font-size: 12px; line-height: 1.45; color: var(--text2); }
+.ix-group { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--line); }
 .ix-partner {
   display: flex;
   align-items: center;
@@ -3844,7 +3864,7 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
   cursor: pointer;
 }
 .ix-partner:hover .ix-role { text-decoration: underline; }
-.ix-jinx-dot, .ix-official {
+.ix-jinx-dot {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -3853,24 +3873,28 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
   border-radius: 4px;
   padding: 1px 5px;
 }
-.ix-entry {
-  background: var(--sunken);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 10px;
-}
+/* Entries: text first, a thin line on the left in the kind's colour, the
+   who/when/where underneath. Indented under the partner's name in a group. */
+.ix-entry { padding: 1px 0 1px 12px; border-left: 2px solid var(--border); }
+.ix-group .ix-entry { margin-left: 11px; }
 .ix-entry.ix-jinx { border-left-color: var(--accent); }
 .ix-entry.ix-notes { border-left-color: var(--night); }
 .ix-entry.ix-web { border-left-color: var(--townsfolk); }
-.ix-entry-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11px; }
-.ix-kind { font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text2); }
-.ix-source { margin-left: auto; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 60%; }
-.ix-source a { color: var(--muted); }
+.ix-entry.ix-derived { border-left-style: dashed; border-left-color: var(--muted); }
+.ix-text { font-size: 13px; line-height: 1.55; color: var(--text); }
+.ix-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 5px; font-size: 11px; color: var(--muted); }
+.ix-meta-sep { color: var(--dead); }
+.ix-author { color: var(--text2); }
+.ix-source a { color: var(--muted); text-decoration: none; }
+.ix-source a::after { content: ' ↗'; }
 .ix-source a:hover { color: var(--text); }
-.ix-text { font-size: 13px; line-height: 1.5; color: var(--text); }
+.ix-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; border-radius: 4px; padding: 1px 5px; }
+.ix-badge .btn-icon { margin: 0; }
+.ix-badge-jinx { color: var(--accent-text); background: var(--accent-soft); }
+.ix-badge-notes { color: var(--night); background: rgba(160,150,255,0.14); }
+.ix-badge-derived { color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
+.ix-badge-official { color: var(--yes); background: rgba(125,211,150,0.12); }
 #ix-footnote { padding: 8px 20px 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
-.ix-author { color: var(--text2); font-weight: 500; }
 
 /* Drunk / poisoned holder: the whole step goes sickly green, like the
    droisoned cells in the notes, so it can't be missed. */

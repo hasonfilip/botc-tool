@@ -1089,7 +1089,7 @@ function openListPicker(anchorEl, items, onPick, opts = {}) {
     _listPicker = document.createElement('div');
     _listPicker.id = 'list-picker';
     _listPicker.className = 'mrp-popover';
-    _listPicker.innerHTML = '<input class="mrp-search" type="text" /><div class="mrp-list" role="listbox"></div><button class="mrp-clear"></button>';
+    _listPicker.innerHTML = '<div class="mrp-top"><input class="mrp-search" type="text" /><button type="button" class="mrp-clear"></button></div><div class="mrp-list" role="listbox"></div>';
     document.body.appendChild(_listPicker);
     const search = _listPicker.querySelector('.mrp-search');
     const list = _listPicker.querySelector('.mrp-list');
@@ -1162,7 +1162,7 @@ function openListPicker(anchorEl, items, onPick, opts = {}) {
   pop._onClear = onClear;
   const clearBtn = pop.querySelector('.mrp-clear');
   clearBtn.hidden = !clearLabel;
-  clearBtn.textContent = clearLabel ?? '';
+  clearBtn.innerHTML = clearLabel ? `${_svg(12, '<path d="M18 6 6 18M6 6l12 12"></path>')}<span>${esc(clearLabel)}</span>` : '';
   const search = pop.querySelector('.mrp-search');
   search.value = '';
   search.placeholder = placeholder;
@@ -2241,7 +2241,7 @@ function openRolePopover(name, anchorEl) {
   openListPicker(anchorEl, roleListItems(), (roleId) => {
     const role = (currentState?.roles ?? []).find(r => r.id === roleId);
     if (role) setMetaRole(role);
-  }, { activeValue: playerMeta[name]?.roleId, clearLabel: 'clear role', onClear: () => setMetaRole(null) });
+  }, { activeValue: playerMeta[name]?.roleId, clearLabel: 'Clear', onClear: () => setMetaRole(null) });
 }
 
 // ── Signal token pickers — add a {id:'role'} / {id:'player'} token ──
@@ -2281,7 +2281,7 @@ function openSignalPlayerPopover(anchorEl) {
 
 function openGameRolePopover(seat, anchorEl) {
   const setRole = (roleId) => sendBg({ type: 'SET_PLAYER_PROPERTY', seat, property: 'role', roleId });
-  openListPicker(anchorEl, roleListItems(), setRole, { clearLabel: 'clear role', onClear: () => setRole(null) });
+  openListPicker(anchorEl, roleListItems(), setRole, { clearLabel: 'Clear', onClear: () => setRole(null) });
 }
 
 function toggleAlignment(name) {
@@ -3070,13 +3070,22 @@ function ixSourceHtml(e) {
   return esc(src);
 }
 
+// One entry: the ruling text first, then a quiet line with what kind it is
+// (only when it isn't a plain ruling), whether it's official, who said it, when, and where.
 function ixEntryHtml(e) {
-  const official = e.official ? '<span class="ix-official">official</span>' : '';
-  const year = e.date ? ` · ${esc(String(e.date).slice(0, 4))}` : '';
-  const author = e.author ? `<span class="ix-author">${esc(e.author)}${e.staff ? ' (TPI)' : ''}${year}</span>` : '';
-  return `<div class="ix-entry ix-${esc(e.kind)}">
-    <div class="ix-entry-head"><span class="ix-kind">${esc(e.derived ? 'Derived' : IX_KIND_LABEL[e.kind] ?? e.kind)}</span>${official}${author}<span class="ix-source">${ixSourceHtml(e)}</span></div>
+  const badges = [];
+  if (e.kind === 'jinx') badges.push('<span class="ix-badge ix-badge-jinx">Jinx</span>');
+  else if (e.kind === 'notes') badges.push('<span class="ix-badge ix-badge-notes">How to run</span>');
+  if (e.derived) badges.push('<span class="ix-badge ix-badge-derived">Derived</span>');
+  if (e.official) badges.push(`<span class="ix-badge ix-badge-official">${_svg(10, '<path d="m5 12 5 5L20 7"></path>', ' stroke-width="3"')}Official</span>`);
+  const info = [];
+  if (e.author) info.push(`<span class="ix-author">${esc(e.author)}${e.staff ? ' (TPI)' : ''}</span>`);
+  if (e.date) info.push(`<span>${esc(String(e.date).slice(0, 4))}</span>`);
+  const src = ixSourceHtml(e);
+  if (src) info.push(`<span class="ix-source">${src}</span>`);
+  return `<div class="ix-entry ix-${esc(e.kind)}${e.derived ? ' ix-derived' : ''}">
     <div class="ix-text">${esc(e.text)}</div>
+    <div class="ix-entry-meta">${badges.join('')}${info.join('<span class="ix-meta-sep">·</span>')}</div>
   </div>`;
 }
 
@@ -3089,18 +3098,28 @@ function ixRoleHeadHtml(id) {
 function renderInteractions() {
   document.querySelectorAll('#ix-pickers .ix-slot').forEach(btn => {
     const id = ixPicked[Number(btn.dataset.slot)];
-    btn.innerHTML = id ? ixRoleHeadHtml(id) : '<span class="ix-placeholder">Pick a character</span>';
+    // The × is a span: the slot itself is a button, and buttons can't nest.
+    btn.innerHTML = id
+      ? `${ixRoleHeadHtml(id)}<span class="ix-slot-clear" role="button" tabindex="-1" title="Clear" aria-label="Clear ${esc(ixRoleName(id))}">${_svg(12, '<path d="M18 6 6 18M6 6l12 12"></path>')}</span>`
+      : '<span class="ix-placeholder">Pick a character</span>';
   });
   const body = document.getElementById('ix-body');
   const [a, b] = ixPicked.filter(Boolean).length === 1 ? [ixPicked.find(Boolean), null] : ixPicked;
   if (!a) {
-    body.innerHTML = `<div class="ix-empty">Pick two characters to see how they interact, or one to list everything recorded for it.</div>`;
+    body.innerHTML = '';
     return;
   }
-  const abilities = [a, b].filter(Boolean).map(id => {
+  // Each picked character's ability as a small card: icon, name in its team colour, text.
+  const abilityCards = [a, b].filter(Boolean).map(id => {
     const r = ixRole(id);
-    return r?.ability ? `<div class="ix-ability"><b>${esc(r.name)}:</b> ${esc(r.ability)}</div>` : '';
+    if (!r?.ability) return '';
+    const icon = _iconUrl(r);
+    return `<div class="ix-ability">
+      ${icon ? `<img class="tp-role-icon" src="${esc(icon)}" alt="" />` : '<span class="ix-ability-icon-blank"></span>'}
+      <div class="ix-ability-body"><span class="ix-ability-name role-name ${esc(r.team ?? '')}">${esc(r.name)}</span><span class="ix-ability-text">${esc(r.ability)}</span></div>
+    </div>`;
   }).join('');
+  const abilities = abilityCards ? `<div class="ix-abilities">${abilityCards}</div>` : '';
   if (b) {
     const entries = ixEntriesFor(a, b);
     body.innerHTML = abilities + (entries.length
@@ -3120,8 +3139,7 @@ function renderInteractions() {
     return (jy - jx) || ixRoleName(x[0]).localeCompare(ixRoleName(y[0]));
   });
   body.innerHTML = abilities + (groups.length
-    ? `<div class="ix-count">${groups.length} character${groups.length === 1 ? '' : 's'} with recorded interactions</div>` +
-      groups.map(([other, list]) => `<div class="ix-group">
+    ? groups.map(([other, list]) => `<div class="ix-group">
         <button type="button" class="ix-partner" data-id="${esc(other)}" title="Show only this pair">${ixRoleHeadHtml(other)}${list.some(e => e.kind === 'jinx') ? '<span class="ix-jinx-dot">jinx</span>' : ''}</button>
         ${list.map(ixEntryHtml).join('')}
       </div>`).join('')
@@ -3432,7 +3450,11 @@ document.getElementById('interactions-btn').addEventListener('click', openIntera
 document.getElementById('ix-close').addEventListener('click', closeInteractionsPanel);
 document.getElementById('interactions-overlay').addEventListener('click', closeInteractionsPanel);
 document.querySelectorAll('#ix-pickers .ix-slot').forEach(btn =>
-  btn.addEventListener('click', () => openInteractionsPicker(Number(btn.dataset.slot), btn)));
+  btn.addEventListener('click', (e) => {
+    const slot = Number(btn.dataset.slot);
+    if (e.target.closest('.ix-slot-clear')) { ixPicked[slot] = null; renderInteractions(); return; }
+    openInteractionsPicker(slot, btn);
+  }));
 document.getElementById('ix-swap').addEventListener('click', () => { ixPicked.reverse(); renderInteractions(); });
 document.getElementById('ix-body').addEventListener('click', (e) => {
   const partner = e.target.closest('.ix-partner');
