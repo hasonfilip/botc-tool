@@ -3167,6 +3167,7 @@ function openInteractionsPanel() {
   renderInteractions();
   overlay.classList.add('open');
   document.getElementById('interactions-panel').classList.add('open');
+  document.getElementById('interactions-btn').classList.add('active');
   requestAnimationFrame(() => overlay.classList.add('visible'));
 }
 
@@ -3174,6 +3175,7 @@ function closeInteractionsPanel() {
   interactionsOpen = false;
   closeListPicker();
   document.getElementById('interactions-panel').classList.remove('open');
+  document.getElementById('interactions-btn').classList.remove('active');
   const overlay = document.getElementById('interactions-overlay');
   overlay.classList.remove('visible');
   overlay.addEventListener('transitionend', () => { if (!interactionsOpen) overlay.classList.remove('open'); }, { once: true });
@@ -3290,7 +3292,7 @@ async function renderGallery() {
   galleryUrls.forEach(u => URL.revokeObjectURL(u));
   galleryUrls = [];
   if (!shots.length) {
-    body.innerHTML = '<p class="gallery-empty">No screenshots yet. Take one from the ☰ menu in the top-right corner.</p>';
+    body.innerHTML = '<p class="gallery-empty">No screenshots yet. Take one with the camera button in the header.</p>';
     return;
   }
   // One group per game (shots outside a game: per session), newest first.
@@ -3350,17 +3352,7 @@ document.getElementById('gallery-overlay').addEventListener('click', closeGaller
   sync();
 })();
 
-// The header's ☰ menu (top right): screenshot, gallery, interactions, sessions.
-function placeHeaderPopup(popup, btn) {
-  // Fixed under the button, right-aligned to it but kept on screen — the header
-  // wraps, so the button can end up anywhere along the row.
-  const rect = btn.getBoundingClientRect();
-  const left = Math.max(8, Math.min(rect.right - popup.offsetWidth, window.innerWidth - popup.offsetWidth - 8));
-  popup.style.top = `${rect.bottom + 6}px`;
-  popup.style.left = `${left}px`;
-}
-
-// ── Screenshot popup (from the ☰ menu): camera choice and Capture ──
+// ── Screenshot popup (header camera button): camera choice and Capture ──
 function setShotStatus(html) {
   document.getElementById('shot-status').innerHTML = html;
 }
@@ -3382,32 +3374,10 @@ function setShotPopup(open) {
   }
 }
 
-function setMainMenu(open) {
-  const popup = document.getElementById('main-menu');
-  const btn = document.getElementById('menu-btn');
-  popup.classList.toggle('open', open);
-  btn.classList.toggle('open', open);
-  btn.setAttribute('aria-expanded', String(open));
-  if (!open) return;
-  placeHeaderPopup(popup, btn);
-}
-
 (() => {
-  const btn = document.getElementById('menu-btn');
-  const popup = document.getElementById('main-menu');
-  btn.addEventListener('click', () => setMainMenu(!popup.classList.contains('open')));
-  document.addEventListener('click', (e) => {
-    const path = e.composedPath();
-    if (!path.includes(popup) && !path.includes(btn)) setMainMenu(false);
-  });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setMainMenu(false); setShotPopup(false); } });
-  window.addEventListener('resize', () => setMainMenu(false));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setShotPopup(false); });
   document.getElementById('shot-overlay').addEventListener('click', () => setShotPopup(false));
-  // Items that open a panel close the menu; the screenshot stays to show "Saved".
-  for (const id of ['shot-gallery', 'interactions-btn', 'preview-btn']) {
-    document.getElementById(id).addEventListener('click', () => setMainMenu(false));
-  }
-  document.getElementById('shot-take').addEventListener('click', () => { setMainMenu(false); setShotPopup(true); });
+  document.getElementById('shot-take').addEventListener('click', () => setShotPopup(true));
   document.getElementById('shot-gallery').addEventListener('click', openGallery);
   document.getElementById('shot-close').addEventListener('click', () => setShotPopup(false));
   document.getElementById('shot-capture').addEventListener('click', async (e) => {
@@ -3446,7 +3416,7 @@ document.addEventListener('keydown', (e) => {
   if (!closeLightbox()) closeGallery();
 });
 
-document.getElementById('interactions-btn').addEventListener('click', openInteractionsPanel);
+document.getElementById('interactions-btn').addEventListener('click', () => (interactionsOpen ? closeInteractionsPanel() : openInteractionsPanel()));
 document.getElementById('ix-close').addEventListener('click', closeInteractionsPanel);
 document.getElementById('interactions-overlay').addEventListener('click', closeInteractionsPanel);
 document.querySelectorAll('#ix-pickers .ix-slot').forEach(btn =>
@@ -7658,7 +7628,7 @@ initScriptLibrary();
 // stops, unless pinned; a pinned session that isn't running shrinks to a
 // dimmed line until it starts again.
 const PREVIEW_KEY = 'botc-companion-preview-sessions';
-const PREVIEW_REFRESH_MS = 30000;
+const PREVIEW_REFRESH_MS = 60000;
 // [{ name, pinned }]. Older versions stored bare names of sessions the user
 // chose to save — those come back pinned.
 let previewSessions = (() => {
@@ -7721,11 +7691,42 @@ function parsePreviewDescription(desc) {
   };
 }
 
-async function fetchPreview(name) {
-  const res = await fetch(`https://botc.app/join/${encodeURIComponent(name)}`, { credentials: 'omit', cache: 'no-store' });
-  if (!res.ok) throw new Error(`botc.app answered ${res.status}`);
-  const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-  return parsePreviewDescription(doc.querySelector('meta[property="og:description"]')?.getAttribute('content'));
+// One request at a time, PREVIEW_GAP_MS apart: botc.app answers a burst (one
+// per session, every refresh) with 429. On a 429 everything waits — its
+// Retry-After, else a minute doubling up to ten — and requests made meanwhile
+// fail at once instead of piling up behind it.
+const PREVIEW_GAP_MS = 1500;
+let previewChain = Promise.resolve();
+let previewNextAt = 0;     // earliest time the next request may go out
+let previewBackoffMs = 0;
+class PreviewSkipped extends Error {}
+const previewPending = new Set(); // names with a request queued or in flight
+const previewRateLimited = () => previewNextAt - Date.now() > PREVIEW_GAP_MS;
+
+function fetchPreview(name, { onlyWhileOpen = false } = {}) {
+  const run = previewChain.then(async () => {
+    if (onlyWhileOpen && !sessionsOpen) throw new PreviewSkipped();
+    if (previewRateLimited()) {
+      throw new Error(`botc.app is rate-limiting — retrying in ${Math.ceil((previewNextAt - Date.now()) / 1000)}s`);
+    }
+    const wait = previewNextAt - Date.now();
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    if (onlyWhileOpen && !sessionsOpen) throw new PreviewSkipped();
+    const res = await fetch(`https://botc.app/join/${encodeURIComponent(name)}`, { credentials: 'omit', cache: 'no-store' });
+    if (res.status === 429) {
+      const retryAfter = Number(res.headers.get('Retry-After'));
+      previewBackoffMs = Math.min(Math.max(previewBackoffMs * 2, 60000), 600000);
+      previewNextAt = Date.now() + (retryAfter > 0 ? retryAfter * 1000 : previewBackoffMs);
+      throw new Error(`botc.app is rate-limiting — retrying in ${Math.ceil((previewNextAt - Date.now()) / 1000)}s`);
+    }
+    previewBackoffMs = 0;
+    previewNextAt = Date.now() + PREVIEW_GAP_MS;
+    if (!res.ok) throw new Error(`botc.app answered ${res.status}`);
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    return parsePreviewDescription(doc.querySelector('meta[property="og:description"]')?.getAttribute('content'));
+  });
+  previewChain = run.catch(() => {});
+  return run;
 }
 
 // quiet (the timer): the card keeps showing what it had until the answer is
@@ -7736,10 +7737,19 @@ async function refreshPreview(name, { quiet = false } = {}) {
   previewResults.set(name, { ...prev, loading: !prev?.at, spinning: !quiet });
   renderSessions();
   let result;
+  previewPending.add(name);
   try {
-    result = { info: await fetchPreview(name), at: Date.now() };
+    result = { info: await fetchPreview(name, { onlyWhileOpen: quiet }), at: Date.now() };
   } catch (err) {
-    result = { error: err?.message || 'request failed', at: Date.now() };
+    if (err instanceof PreviewSkipped) { // panel closed before its turn
+      if (prev) previewResults.set(name, prev); else previewResults.delete(name);
+      return;
+    }
+    // A failed timer refresh keeps what the card showed; the next one retries.
+    if (quiet && prev?.info) result = { ...prev, loading: false, spinning: false };
+    else result = { error: err?.message || 'request failed', at: Date.now() };
+  } finally {
+    previewPending.delete(name);
   }
   const entry = previewEntry(name);
   if (!entry) return; // removed while loading
@@ -7754,8 +7764,16 @@ async function refreshPreview(name, { quiet = false } = {}) {
   renderSessions();
 }
 
+// Skips sessions checked within the last interval (reopening the panel) and
+// queued ones; the queue in fetchPreview spaces the rest out.
 function refreshAllPreviews() {
-  previewSessions.forEach(e => refreshPreview(e.name, { quiet: true }));
+  if (previewRateLimited()) return;
+  const due = Date.now() - PREVIEW_REFRESH_MS + 2000;
+  previewSessions.forEach(e => {
+    if (previewPending.has(e.name)) return;
+    if ((previewResults.get(e.name)?.at ?? 0) > due) return;
+    refreshPreview(e.name, { quiet: true });
+  });
 }
 
 // Adding looks first: a running session goes straight in, one that isn't
