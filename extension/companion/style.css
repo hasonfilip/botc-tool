@@ -329,6 +329,7 @@ main { padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 28px
   border-left: 1px solid var(--line);
 }
 
+#timeline-section,
 #nominations-section,
 #chats-section,
 #messages-section {
@@ -344,6 +345,7 @@ main { padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 28px
   background: radial-gradient(circle at 50% 50%, #1c1c21 0%, var(--bg) 60%);
 }
 
+#timeline-section #timeline-log,
 #nominations-section #nominations-log,
 #chats-section #chats-log,
 #messages-section #messages-log {
@@ -804,6 +806,62 @@ section.collapsed h2 { margin-bottom: 0; }
   background: var(--border);
   color: var(--muted);
 }
+
+/* ── Timeline ── */
+
+#timeline-log {
+  list-style: none;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* One row per phase: a dot for night / day, then what happened in it. */
+.tl-block {
+  position: relative;
+  padding: 9px 2px 9px 18px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.tl-block:last-child { border-bottom: none; }
+.tl-block::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 15px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dead);
+}
+.tl-block.tl-night::before { background: var(--night-dot); }
+.tl-block.tl-day::before   { background: var(--accent); }
+
+.tl-block-header { display: flex; align-items: baseline; gap: 8px; cursor: pointer; user-select: none; }
+.tl-block-label  { font-weight: 600; color: var(--text); white-space: nowrap; }
+.tl-block-header:hover .tl-block-label { color: var(--accent-text); }
+.tl-block-time   { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-block-chevron { font-size: 10px; color: var(--dead); display: inline-block; transition: transform 0.15s; margin-left: auto; }
+.tl-block-header:hover .tl-block-chevron { color: var(--text2); }
+.tl-block.collapsed .tl-block-chevron { transform: rotate(-90deg); }
+.tl-block.collapsed .tl-death,
+.tl-block.collapsed .tl-game-end { display: none; }
+
+.tl-death { font-size: 12px; color: var(--text2); margin-top: 5px; }
+.tl-death .btn-icon { color: var(--evil); margin-right: 4px; }
+.tl-death.revive .btn-icon    { color: var(--yes); }
+.tl-death.ghostvote { color: var(--muted); }
+.tl-death.ghostvote .btn-icon { color: var(--muted); }
+.tl-death-time { color: var(--muted); font-size: 11px; margin-left: 2px; }
+
+.tl-game-end { font-size: 12px; font-weight: 600; margin-top: 7px; padding: 3px 10px; border-radius: 999px; display: inline-block; cursor: pointer; user-select: none; }
+.tl-game-end.tl-good { background: rgba(130,173,255,0.14); color: var(--townsfolk); }
+.tl-game-end.tl-evil { background: rgba(255,107,97,0.14); color: var(--minion); }
+.tl-game-end.spoiler:not(.revealed) { background: var(--surface-2); color: var(--text2); font-weight: 500; }
+.tl-game-end.spoiler:not(.revealed):hover { background: var(--surface-3); color: var(--text); }
+.tl-game-end.spoiler:not(.revealed) .spoiler-show { display: none; }
+.tl-game-end.spoiler.revealed .spoiler-hide { display: none; }
+
 
 /* ── Nominations ── */
 

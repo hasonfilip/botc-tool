@@ -401,6 +401,94 @@ function duration(ms) {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
+function renderTimeline() {
+  const list = document.getElementById('timeline-log');
+  const savedTop = list.scrollTop;
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+
+  // Save collapse/reveal state keyed by block label
+  const collapsedBlocks = new Set();
+  const revealedBlocks = new Set();
+  list.querySelectorAll('.tl-block').forEach(el => {
+    const label = el.querySelector('.tl-block-label')?.textContent;
+    if (label && el.classList.contains('collapsed')) collapsedBlocks.add(label);
+    if (el.querySelector('.tl-game-end.revealed')) revealedBlocks.add(label);
+  });
+
+  list.innerHTML = '';
+
+  // Group events into phase blocks
+  // Each block: { label, start, end (null if ongoing), deaths[] }
+  const blocks = [];
+  let current = null;
+
+  for (const ev of fullTimeline) {
+    if (ev.type === 'start') {
+      current = { label: 'Game started', start: ev.ts, end: null, deaths: [] };
+      blocks.push(current);
+    } else if (ev.type === 'phase') {
+      if (current) current.end = ev.ts;
+      current = { label: ev.label, start: ev.ts, end: null, deaths: [] };
+      blocks.push(current);
+    } else if ((ev.type === 'death' || ev.type === 'ghostvote' || ev.type === 'revive') && current) {
+      const isEarlyDay = current.label.startsWith('Day') && (ev.ts - current.start) < 120000;
+      const target = isEarlyDay && blocks.length >= 2 ? blocks[blocks.length - 2] : current;
+      target.deaths.push(isEarlyDay ? { ...ev, refStart: current.start } : ev);
+    } else if (ev.type === 'end' && current) {
+      current.end = ev.ts;
+      current.end_event = ev;
+    }
+  }
+
+  for (const block of blocks) {
+    const isOngoing = block.end === null;
+    const dur = block.end ? duration(block.end - block.start) : null;
+
+    const li = document.createElement('li');
+    li.className = `tl-block tl-${block.label === 'Game started' ? 'start' : block.label.startsWith('Night') ? 'night' : 'day'}`;
+
+    const timeRange = isOngoing
+      ? `${fmt(block.start)} – now`
+      : `${fmt(block.start)} – ${fmt(block.end)}`;
+
+    li.innerHTML = `
+      <div class="tl-block-header">
+        <span class="tl-block-label">${block.label}</span>
+        <span class="tl-block-time">${timeRange}${dur ? ` · ${dur}` : ''}</span>
+        <span class="tl-block-chevron">▾</span>
+      </div>
+      ${block.deaths.map(d => {
+        const name = d.name ?? playerName(d.playerId);
+        const team = playerTeamByName(name);
+        const blockIsDay = block.label.startsWith('Day');
+        const isExile = team === 'traveller' && blockIsDay && d.type === 'death';
+        const icon = d.type === 'ghostvote' ? ICON_SVG.logGhost : d.type === 'revive' ? ICON_SVG.logRevive : isExile ? ICON_SVG.logExile : ICON_SVG.logSkull;
+        const ghostTarget = d.type === 'ghostvote' ? (() => { const n = nominationAt(d.ts); return n ? ` on ${esc(seatName(n.nomineeSeat))}` : ''; })() : '';
+        const action = d.type === 'ghostvote' ? `ghost vote${ghostTarget}` : d.type === 'revive' ? 'revived' : isExile ? 'exiled' : 'died';
+        const cls = d.type === 'revive' ? 'revive' : d.type === 'ghostvote' ? 'ghostvote' : '';
+        const offsetStr = d.refStart ? '' : ` <span class="tl-death-time">+${duration(d.ts - block.start)}</span>`;
+        return `<div class="tl-death ${cls}">${icon} <span class="${team ? `role-name ${team}` : ''}" data-player="${esc(name)}">${esc(dn(name))}</span> ${action}${offsetStr}</div>`;
+      }).join('')}
+      ${block.end_event ? `<div class="tl-game-end tl-${block.end_event.isEvilWin ? 'evil' : 'good'} spoiler"><span class="spoiler-hide">reveal result</span><span class="spoiler-show">${block.end_event.label}</span></div>` : ''}
+    `;
+
+    if (collapsedBlocks.has(block.label)) li.classList.add('collapsed');
+    if (revealedBlocks.has(block.label)) li.querySelector('.tl-game-end')?.classList.add('revealed');
+
+    li.querySelector('.tl-block-header').addEventListener('click', (e) => {
+      e.stopPropagation();
+      li.classList.toggle('collapsed');
+    });
+    list.appendChild(li);
+  }
+
+  list.querySelectorAll('.tl-game-end.spoiler').forEach(el => {
+    el.addEventListener('click', () => el.classList.toggle('revealed'));
+  });
+  list.scrollTop = atBottom ? list.scrollHeight : savedTop;
+  applyHighlights(); applyPinnedHighlights();
+}
+
 function patchTimelineNames() {
   if (!currentState?.players) return;
   const map = {};
@@ -431,6 +519,7 @@ function addTimelineEvents(events) {
   fullTimeline.sort((a, b) => a.ts - b.ts);
   patchTimelineNames();
   materializeStatusChips();
+  renderTimeline();
   renderNotesGrid();
   renderNightOrder(); // executions (Cannibal, Undertaker) come from the history
 }
@@ -2329,6 +2418,7 @@ function toggleAlignment(name) {
 }
 
 function refreshPageColors() {
+  renderTimeline();
   renderNominations();
   renderChats();
   renderMessages();
@@ -8187,6 +8277,7 @@ function applyFullRefresh(response) {
   fullTimeline = [];
   lastNotesKey = '';
   nameMap = response.nameMap ?? {};
+  document.getElementById('timeline-log').innerHTML = '';
   cellTokens = response.cellTokens ?? {};
   materializedStatus = new Set(response.materializedStatus ?? []);
   playerMeta = response.playerMeta ?? {};
@@ -8217,7 +8308,7 @@ chrome.runtime.onMessage.addListener((message) => {
           nameMap[id] = name;
         }
       }
-      renderState(payload.data); patchTimelineNames(); materializeStatusChips(); renderNotesGrid(); refreshPlayerTimeline();
+      renderState(payload.data); patchTimelineNames(); materializeStatusChips(); renderTimeline(); renderNotesGrid(); refreshPlayerTimeline();
       if (nameMapGrew) { renderNominations(); renderChats(); renderMessages(); refreshPlayerTimeline(); }
     }
     else if (payload.type === 'WS_RECV' || payload.type === 'WS_SEND') { appendWsEvent(payload); }
