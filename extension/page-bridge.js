@@ -144,17 +144,18 @@
   const postClock = () => post({ type: 'VOTE_CLOCK', data: voteClockOf() });
 
   // ── Vote plan (player) ──
-  // Sets our own hand at the last moment, optionally only when the votes already
-  // counted before us are in a range. The storyteller's client locks the seat
+  // Flips our own hand at the last moment (up → down, down → up), optionally only
+  // when the votes already counted before us are in a range. The storyteller's client locks the seat
   // `offset` places after the nominee (0 = the next seat, the nominee last) at
   // locked = offset + 2, using the vote it holds at that tick, and it accepts
   // our `vote` frames until then. So we act at locked = offset + 1 (the hand is
   // pointing at us) and have one tick for the frame to get there.
-  // mode: 'up' | 'down' | 'range' (up iff min ≤ counted ≤ max, null = no bound).
-  // status: armed → done | missed | cancelled (we touched the hand ourselves).
-  // Only for the nomination it was made in; lives only in this page.
-  let votePlan = null; // { mode, min, max, nomKey, status, value, counted }
-  let castingOwnVote = false;
+  // Flips iff min ≤ counted ≤ max (null = no bound); otherwise the hand stays.
+  // The player is free to move their hand while armed: the flip acts on
+  // whatever it shows when the clock hand reaches them.
+  // status: armed → done | missed. Only for the nomination it was made in;
+  // lives only in this page.
+  let votePlan = null; // { min, max, nomKey, status, flipped, value, counted }
   const nomKeyOf = (v) => (Array.isArray(v?.nomination) ? v.nomination.join('>') : null);
 
   // Our seat, how far after the nominee it is, and the votes locked before it
@@ -194,23 +195,20 @@
     if (!me || typeof v.locked !== 'number') return;
     if (v.locked > me.offset + 1) { votePlan.status = 'missed'; return; }
     if (v.locked !== me.offset + 1) return;
-    const { mode, min, max } = votePlan;
-    const up = mode === 'up' || (mode === 'range' && (min == null || me.counted >= min) && (max == null || me.counted <= max));
-    const value = up && !me.voteless ? 1 : 0;
-    Object.assign(votePlan, { status: 'done', value, counted: me.counted });
-    if (me.hand !== value) {
-      castingOwnVote = true;
-      try { store.commit('vote/castVote', { index: me.seat, value }); }
-      finally { castingOwnVote = false; }
-    }
+    const { min, max } = votePlan;
+    const inRange = (min == null || me.counted >= min) && (max == null || me.counted <= max);
+    // A spent ghost vote can't be raised, so a down hand stays down.
+    const value = inRange ? (me.hand ? 0 : me.voteless ? 0 : 1) : me.hand;
+    Object.assign(votePlan, { status: 'done', flipped: value !== me.hand, inRange, value, counted: me.counted });
+    if (me.hand !== value) store.commit('vote/castVote', { index: me.seat, value });
   };
 
   const setVotePlan = (plan) => {
     const store = getStore();
     const v = store?.state?.vote;
     const bound = (x) => (x === '' || x == null || !Number.isFinite(Number(x)) ? null : Math.max(0, Math.floor(Number(x))));
-    votePlan = plan && ['up', 'down', 'range'].includes(plan.mode) && nomKeyOf(v)
-      ? { mode: plan.mode, min: bound(plan.min), max: bound(plan.max), nomKey: nomKeyOf(v), status: 'armed', value: null, counted: null }
+    votePlan = plan && nomKeyOf(v)
+      ? { min: bound(plan.min), max: bound(plan.max), nomKey: nomKeyOf(v), status: 'armed', flipped: null, inRange: null, value: null, counted: null }
       : null;
     if (store) checkVotePlan(store);
     postClock();
@@ -226,7 +224,8 @@
       voteless: !!me?.voteless,
       // Seats still to be counted before ours (0 = the hand is on us).
       seatsBefore: me && typeof store.state.vote.locked === 'number' ? Math.max(0, me.offset + 1 - Math.max(0, store.state.vote.locked)) : null,
-      plan: plan && { mode: plan.mode, min: plan.min, max: plan.max, status: plan.status, value: plan.value, counted: plan.counted },
+      hand: me?.hand ?? 0,
+      plan: plan && { min: plan.min, max: plan.max, status: plan.status, flipped: plan.flipped, inRange: plan.inRange, value: plan.value, counted: plan.counted },
     };
   };
 
@@ -791,10 +790,6 @@
       // Vote clock ticks go out on their own, undebounced — a full state
       // rebuild per tick would be wasted work and lag the hand.
       if (mutation.type.startsWith('vote/')) {
-        // Our own hand moved by anything but the plan (the app's button, space,
-        // swipe): the player has taken over, so the plan stands down.
-        if (mutation.type === 'vote/castVote' && !castingOwnVote && !mutation.payload?.isInternal
-          && votePlan?.status === 'armed' && mutation.payload?.index === mySeatInfo(store)?.seat) votePlan.status = 'cancelled';
         checkVotePlan(store);
         post({ type: 'VOTE_CLOCK', data: voteClockOf() });
       }

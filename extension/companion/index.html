@@ -56,14 +56,12 @@
 
 	<main>
 		<div id="vote-plan" hidden>
-			<span class="vt-label" title="Set your hand at the last moment: when the clock hand points at you, just before your vote locks. Touching your hand in botc.app yourself stops the plan.">Your vote</span>
+			<span class="vt-label" title="Flip your hand at the last moment: when the clock hand points at you, just before your vote locks, up becomes down and down becomes up. You can keep moving your hand in botc.app until then.">Your vote</span>
 			<div class="seg" role="group" aria-label="Vote plan">
 				<button class="btn btn-seg" data-vp-mode="">Off</button>
-				<button class="btn btn-seg" data-vp-mode="up" title="Raise your hand at the last moment">Up</button>
-				<button class="btn btn-seg" data-vp-mode="down" title="Lower your hand at the last moment">Down</button>
-				<button class="btn btn-seg" data-vp-mode="range" title="Raise only if the votes counted before you are in a range, otherwise lower">If…</button>
+				<button class="btn btn-seg" data-vp-mode="flip" title="Flip your hand at the last moment: up → down, down → up">Flip</button>
 			</div>
-			<span id="vp-range" hidden>up if counted before me is at least <input id="vp-min" class="vp-num" type="number" min="0" placeholder="any" aria-label="At least this many votes counted before me" /> and at most <input id="vp-max" class="vp-num" type="number" min="0" placeholder="any" aria-label="At most this many votes counted before me" /></span>
+			<span id="vp-range" hidden>only if counted before me is at least <input id="vp-min" class="vp-num" type="number" min="0" placeholder="any" aria-label="At least this many votes counted before me" /> and at most <input id="vp-max" class="vp-num" type="number" min="0" placeholder="any" aria-label="At most this many votes counted before me" /></span>
 			<span id="vp-status" class="vt-note"></span>
 		</div>
 		<section id="notes-section">

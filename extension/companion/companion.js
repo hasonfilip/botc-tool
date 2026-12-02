@@ -5648,12 +5648,17 @@ function wireVoteTarget() {
 wireVoteTarget();
 
 // ── Vote plan (player) ──
-// The bridge sets our hand when the clock hand points at us, one tick before
+// The bridge flips our hand when the clock hand points at us, one tick before
 // our vote locks (see the vote plan in page-bridge.js); this only arms it and
-// shows how it went. "If…" raises only when the votes counted before us are
-// within [min, max], blank meaning no bound.
+// shows how it went. The flip happens only when the votes counted before us
+// are within [min, max], blank meaning no bound (bounds are ignored in a
+// secret vote, where the votes before us can't be seen).
 function sendVotePlan(mode) {
-  const plan = mode ? { mode, min: document.getElementById('vp-min').value, max: document.getElementById('vp-max').value } : null;
+  const hidden = !!voteClock?.isHidden;
+  const plan = mode ? {
+    min: hidden ? null : document.getElementById('vp-min').value,
+    max: hidden ? null : document.getElementById('vp-max').value,
+  } : null;
   sendBg({ type: 'VOTE_PLAN', plan });
 }
 
@@ -5665,16 +5670,12 @@ function updateVotePlan() {
   el.hidden = !show;
   if (!show) return;
   const plan = vp.plan;
-  const mode = plan?.status === 'armed' ? plan.mode : '';
+  const mode = plan?.status === 'armed' ? 'flip' : '';
   el.querySelectorAll('[data-vp-mode]').forEach(b => {
     b.classList.toggle('toggle-btn-active', b.dataset.vpMode === mode);
   });
   // Secret vote: other hands can't be seen, so there's nothing to count.
-  const rangeBtn = el.querySelector('[data-vp-mode="range"]');
-  rangeBtn.disabled = !!voteClock.isHidden;
-  rangeBtn.title = voteClock.isHidden ? 'Secret vote: the votes before you can’t be seen'
-    : 'Raise only if the votes counted before you are in a range, otherwise lower';
-  const rangeShown = plan?.mode === 'range' && !voteClock.isHidden;
+  const rangeShown = plan?.status === 'armed' && !voteClock.isHidden;
   document.getElementById('vp-range').hidden = !rangeShown;
   for (const [id, key] of [['vp-min', 'min'], ['vp-max', 'max']]) {
     const input = document.getElementById(id);
@@ -5685,15 +5686,17 @@ function updateVotePlan() {
   const tally = voteClock.isHidden ? '' : `${vp.counted} counted before you · ${vp.needed} to execute`;
   let text = tally;
   if (plan?.status === 'armed') {
-    text = vp.seatsBefore > 0 ? `Decides when the clock hand reaches you (${vp.seatsBefore} seat${vp.seatsBefore === 1 ? '' : 's'} to go)` : 'Deciding…';
+    const to = vp.hand ? 'down' : 'up';
+    text = vp.seatsBefore > 0 ? `Flips your hand ${to} when the clock hand reaches you (${vp.seatsBefore} seat${vp.seatsBefore === 1 ? '' : 's'} to go)` : 'Deciding…';
     if (tally) text += ` · ${tally}`;
-    if (vp.voteless && plan.mode !== 'down') text += ' · your ghost vote is spent, so your hand stays down';
+    if (vp.voteless && !vp.hand) text += ' · your ghost vote is spent, so your hand stays down';
   } else if (plan?.status === 'done') {
-    text = `${plan.value ? 'Raised your hand' : 'Lowered your hand'}${voteClock.isHidden ? '' : ` · ${plan.counted} counted before you`}`;
+    const counted = voteClock.isHidden ? '' : ` · ${plan.counted} counted before you`;
+    text = plan.flipped ? `Flipped your hand ${plan.value ? 'up' : 'down'}${counted}`
+      : plan.inRange ? `Your ghost vote is spent, so your hand stayed down${counted}`
+      : `Outside your range, so your hand stayed ${plan.value ? 'up' : 'down'}${counted}`;
   } else if (plan?.status === 'missed') {
     text = 'The clock hand passed you before the plan could act';
-  } else if (plan?.status === 'cancelled') {
-    text = 'You changed your hand yourself, so the plan stopped';
   }
   status.textContent = text;
   status.classList.toggle('vp-armed', plan?.status === 'armed');
@@ -5704,7 +5707,7 @@ function wireVotePlan() {
     b.addEventListener('click', () => sendVotePlan(b.dataset.vpMode)));
   for (const id of ['vp-min', 'vp-max']) {
     document.getElementById(id)?.addEventListener('input', () => {
-      if (voteClock?.votePlan?.plan?.mode === 'range') sendVotePlan('range');
+      if (voteClock?.votePlan?.plan?.status === 'armed') sendVotePlan('flip');
     });
   }
 }

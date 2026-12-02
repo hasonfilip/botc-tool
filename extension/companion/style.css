@@ -3911,7 +3911,7 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 .nstep-is-droisoned .nstep-droisoned:not(.nstep-must) { color: #c6e87a; }
 .nstep-warn-droison { color: #c6e87a; font-weight: 600; }
 
-/* ── Vote plan (player): last-moment / conditional hand ── */
+/* ── Vote plan (player): last-moment / conditional flip ── */
 #vote-plan {
   align-self: center;
   display: flex;
