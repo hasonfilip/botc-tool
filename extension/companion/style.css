@@ -989,6 +989,8 @@ section.collapsed h2 { margin-bottom: 0; }
 .msg-badge { display: inline-flex; width: 13px; flex-shrink: 0; color: var(--accent-text); }
 .msg-badge .btn-icon { margin: 0; vertical-align: 0; }
 .msg-badge-private { color: var(--night); }
+.msg-badge-spectators { color: var(--muted); }
+.msg-spectators .msg-parties .observer-name { font-size: 13px; font-weight: 600; }
 .msg-parties { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; flex-wrap: wrap; font-weight: 600; font-size: 13px; }
 .msg-arrow { color: var(--muted); font-size: 13px; font-weight: 400; }
 .msg-time  { font-size: 12px; color: var(--muted); white-space: nowrap; margin-left: auto; align-self: flex-start; line-height: 1.6; }

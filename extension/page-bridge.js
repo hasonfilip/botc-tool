@@ -6,7 +6,8 @@
 // client-side route change that never loads /play as a page. And socket.io
 // keeps the WebSocket constructor it found when its module loaded, so a hook
 // installed any later than that never sees a socket — not even a new one.
-// Watches localStorage, scrapes DOM, and posts structured state to
+// Reads the Vuex store and localStorage (scraping the DOM only as a fallback
+// and for script icons), and posts structured state to
 // injector.js via window.postMessage.
 
 (function () {
@@ -529,7 +530,28 @@
       .filter(Boolean);
   };
 
-  // Returns [{id, name}] for spectators/observers visible in the users panel
+  // botc.app's own list of everyone in the session (players, storytellers,
+  // spectators, online or not): user id → { id, username, pronouns, isOnline, … }.
+  // The server fills it on join and keeps it current, whatever panels are open.
+  const sessionUsers = () => {
+    const users = getStore()?.state?.session?.users;
+    return typeof users?.get === 'function' ? users : null;
+  };
+  const sessionUser = (id) => (id ? sessionUsers()?.get(id) ?? null : null);
+
+  // Returns [{id, name}] for spectators: session users who hold no seat and
+  // aren't a storyteller (botc.app's own `user/isSpectator` rule). Gone ones
+  // stay listed, so their old messages still resolve to a name.
+  const sessionSpectators = () => {
+    const users = sessionUsers();
+    if (!users) return scrapeSpectators();
+    const seated = getStore()?.getters?.['players/seatedPlayerMap'];
+    return [...users.values()]
+      .filter(u => u?.id && u.username && !seated?.has(u.id))
+      .map(u => ({ id: String(u.id), name: u.username }));
+  };
+
+  // DOM fallback: spectators visible in the users panel (only while it's open)
   const scrapeSpectators = () => {
     return [...document.querySelectorAll('li.spectator')]
       .map(el => {
@@ -582,12 +604,26 @@
     // even right after a confirmed store commit) — read it from the live store instead.
     const storePlayers = getStore()?.state?.players?.players ?? [];
 
-    // Nameplates are authoritative — extra .player elements appear when the token picker is open
-    const playerCount = Math.min(tokens.length, nameplates.length);
+    const hasStore = !!getStore()?.state?.players;
+
+    // The store's seat array is the seat list. Without it, fall back to the DOM,
+    // where nameplates are authoritative: extra .player elements appear when the
+    // token picker is open.
+    const playerCount = hasStore ? storePlayers.length : Math.min(tokens.length, nameplates.length);
 
     // First playerCount nameplates are players (in seat order); rest are storytellers
     const playerNames = nameplates.slice(0, playerCount);
-    const storytellerNames = scrapeStorytellersFromDOM();
+
+    // Storytellers and their names from the store, by id. The DOM column and
+    // the localStorage list are only a fallback, paired by position.
+    const storeSTs = getStore()?.state?.players?.storytellers;
+    const storytellers = Array.isArray(storeSTs) && storeSTs.length
+      ? storeSTs.map(st => ({ id: st?.id ?? null }))
+      : (storage.storytellers ?? []);
+    const domSTNames = scrapeStorytellersFromDOM();
+    const storytellerNames = storytellers
+      .map((st, i) => sessionUser(st.id)?.username ?? domSTNames[i] ?? null)
+      .filter(Boolean);
 
     // Build a lookup map from role id → role name
     const roleMap = {};
@@ -618,13 +654,18 @@
       phase: storage.game?.phase ?? null,
       isRunning: storage.game?.isRunning ?? false,
       history: storage.game?.history ?? [],
-      players: tokens.slice(0, playerCount).map((token, i) => {
+      players: Array.from({ length: playerCount }, (_, i) => {
         // Pair by array/DOM index, not by the stored .seat field — that field goes stale
         // after movePlayers/removePlayers reorders the array (the array position IS the
         // current seat; .seat is a leftover value that doesn't get updated on reorder).
         const stored = (storage.players ?? [])[i] ?? { seat: i };
-        const id = stored.id ?? historyIds[i] ?? null;
-        const roleId = token.roleId || stored.role?.id || '';
+        const live = storePlayers[i];
+        const token = tokens[i] ?? {};
+        const id = live?.id || stored.id || historyIds[i] || null;
+        // Username and pronouns from the session's user list; the nameplate
+        // still covers seats nobody holds and grimoires outside a session.
+        const user = sessionUser(id);
+        const roleId = roleIdOf(live?.role) || token.roleId || stored.role?.id || '';
         // Read straight from the live store, not the DOM-scraped token class or
         // localStorage: the grimoire always draws minion/demon tokens evil-red
         // regardless of their actual alignment field (so the DOM class is not a
@@ -638,11 +679,11 @@
           ...stored,
           id,
           seat: i,
-          name: playerNames[i]?.name ?? null,
-          pronouns: playerNames[i]?.pronouns ?? null,
+          name: user?.username || playerNames[i]?.name || null,
+          pronouns: user?.pronouns || playerNames[i]?.pronouns || null,
           roleId,
           roleName: roleMap[roleId] ?? null,
-          team: token.team || '',
+          team: (typeof live?.role === 'object' && live.role?.team) || token.team || '',
           alignment,
           // Shallow copy — storePlayers[i].status is a live Vue reactive Proxy(Array),
           // which throws a DataCloneError if passed straight into postMessage.
@@ -651,12 +692,12 @@
           // mirror of them is unreliable. Nomination alerts read these to tell a
           // spent ability from a live one ('No Ability' on the Virgin, etc).
           reminders: mapReminders(storePlayers[i]?.reminders),
-          isDead: token.isDead || false,
+          isDead: Array.isArray(live?.status) ? live.status.includes('dead') : (token.isDead || false),
         };
       }),
-      storytellers: storage.storytellers ?? [],
+      storytellers,
       storytellerNames,
-      spectators: scrapeSpectators(),
+      spectators: sessionSpectators(),
       roles: scrapedRoles.length ? scrapedRoles : storageRoles,
       edition: storage.edition ?? null,
       // Demon bluffs as role ids — live store first (the localStorage mirror
@@ -768,6 +809,7 @@
         const { senderId, recipientId, length } = mutation.payload;
         post({ type: 'STORE_EVENT', name: 'textMessageIndicator', data: { senderId: String(senderId), recipientId: String(recipientId), length: length ?? null } });
       }
+      if (mutation.type === 'session/setUsers' || mutation.type === 'session/updateUser') debouncedSend();
       if (mutation.type === 'session/addSignal' || mutation.type === 'session/clearSignals' || mutation.type.startsWith('session/') && /timer/i.test(mutation.type)) debouncedSend();
     });
   };

@@ -22,6 +22,7 @@ let allChatSessions = [];
 let allTextMessages = [];
 let nameMap = {};
 let showNightChats = false;
+let readableMessagesOnly = false;
 let highlightStatus = true; // notes grid: tint cells where someone died / was executed / revived
 let mergePhases = true; // notes grid: one column per round (Night N + Day N) instead of per phase
 let openPlayerTimelineName = null;
@@ -78,7 +79,6 @@ const ICON_SVG = {
   logRevive: _svg(12, '<path d="M12 5v14M5 12h14"></path>', ' stroke-width="2.6"'),
   logExile: _svg(12, '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"></path>'),
   logLock: _svg(12, '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>'),
-  logPublic: _svg(12, '<path d="m3 11 18-5v12L3 14z"></path><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>'),
   logClock: _svg(12, '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>'),
   logEye: _svg(11, '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle>'),
   // Status tags (notes cells, token picker, player timeline): four shapes that
@@ -777,6 +777,35 @@ function renderChats() {
 
 // ── Text messages ────────────────────────────────────────────────────────
 
+// botc.app's text channels: no recipient is the players' public chat,
+// 'spectator' is the spectators' chat, anything else is a user id (private).
+const msgChannel = (msg) => !msg.recipientId ? 'public' : msg.recipientId === 'spectator' ? 'spectators' : 'private';
+const MSG_CHANNELS = {
+  public: { icon: ICON_SVG.logChat, title: 'Public chat' },
+  spectators: { icon: ICON_SVG.logEye, title: 'Spectator chat' },
+  private: { icon: ICON_SVG.logLock, title: 'Private message' },
+};
+
+// A message we can read also arrives as a length-only indicator. Each readable
+// message absorbs the nearest indicator between the same two users within a
+// few seconds (lengths can differ by a char or two, so they aren't compared).
+const INDICATOR_PAIR_MS = 10000;
+function collapseIndicators(messages) {
+  const pairKey = (m) => `${m.senderId}|${m.recipientId ?? ''}`;
+  const absorbed = new Set();
+  for (const m of messages) {
+    if (m.message == null) continue;
+    let best = null;
+    for (const ind of messages) {
+      if (ind.message != null || absorbed.has(ind) || pairKey(ind) !== pairKey(m)) continue;
+      const dt = Math.abs(ind.ts - m.ts);
+      if (dt <= INDICATOR_PAIR_MS && (!best || dt < Math.abs(best.ts - m.ts))) best = ind;
+    }
+    if (best) absorbed.add(best);
+  }
+  return absorbed.size ? messages.filter(m => !absorbed.has(m)) : messages;
+}
+
 function renderMessages() {
   messageFilter.render();
   const list = document.getElementById('messages-log');
@@ -785,10 +814,11 @@ function renderMessages() {
   const collapsedPhases = new Set([...list.querySelectorAll('.nom-day-sep.collapsed')].map(el => el.textContent));
   list.innerHTML = '';
   let lastPhase = null;
-  const messages = allTextMessages.filter(m =>
-    messageFilter.matches([m.senderId, m.recipientId].filter(Boolean).map(resolveParticipant)));
-  if (!messages.length && messageFilter.active) {
-    list.innerHTML = '<li class="player-filter-empty">No messages with the picked players</li>';
+  const messages = collapseIndicators(allTextMessages).filter(m =>
+    (!readableMessagesOnly || m.message != null)
+    && messageFilter.matches([m.senderId, msgChannel(m) === 'private' ? m.recipientId : null].filter(Boolean).map(resolveParticipant)));
+  if (!messages.length && (messageFilter.active || readableMessagesOnly)) {
+    list.innerHTML = `<li class="player-filter-empty">No ${readableMessagesOnly ? 'readable ' : ''}messages${messageFilter.active ? ' with the picked players' : ''}</li>`;
   }
   for (const msg of messages) {
     const phase = gamePhaseAt(msg.ts);
@@ -799,17 +829,21 @@ function renderMessages() {
       list.appendChild(sep);
       lastPhase = phase;
     }
-    const isPrivate = !!msg.recipientId;
+    const channel = msgChannel(msg);
     const li = document.createElement('li');
-    li.className = `msg-entry${isPrivate ? ' msg-private' : ' msg-public'}`;
-    const senderSpan = formatParticipant(msg.senderId);
-    const recipientSpan = msg.recipientId ? formatParticipant(msg.recipientId) : null;
+    li.className = `msg-entry msg-${channel}`;
+    // In spectator chat the eye badge already says who's talking: a spectator's
+    // name goes without its own eye, and the channel needs no label.
+    const senderSpan = channel === 'spectators' && isObserver(msg.senderId)
+      ? `<span class="observer-name">${esc(dn(resolveParticipant(msg.senderId)))}</span>`
+      : formatParticipant(msg.senderId);
+    const recipientSpan = channel === 'private' ? formatParticipant(msg.recipientId) : null;
     const bodyHtml = msg.message !== null
       ? `<div class="msg-body">${messageHtml(msg.message)}</div>`
       : `<div class="msg-body msg-private-hint">${msg.length ? `${msg.length} chars` : 'private message'}</div>`;
     li.innerHTML = `
       <div class="msg-header">
-        <span class="msg-badge ${isPrivate ? 'msg-badge-private' : 'msg-badge-public'}" title="${isPrivate ? 'Private' : 'Public'}">${isPrivate ? ICON_SVG.logLock : ICON_SVG.logPublic}</span>
+        <span class="msg-badge msg-badge-${channel}" title="${MSG_CHANNELS[channel].title}">${MSG_CHANNELS[channel].icon}</span>
         <span class="msg-parties">${senderSpan}${recipientSpan ? `<span class="msg-arrow">→</span>${recipientSpan}` : ''}</span>
         <span class="msg-time">${fmt(msg.ts)}</span>
       </div>
@@ -894,11 +928,12 @@ function buildPlayerEvents(name) {
   }
 
   // Messages
-  for (const msg of allTextMessages) {
-    const isPrivate = !!msg.recipientId;
-    const badge = isPrivate ? ICON_SVG.logLock : ICON_SVG.logPublic;
+  for (const msg of collapseIndicators(allTextMessages)) {
+    const channel = msgChannel(msg);
+    const badge = MSG_CHANNELS[channel].icon;
     if (msg.senderName === name) {
-      const to = msg.recipientId ? formatParticipant(msg.recipientId) : '<span class="ptl-msg-public">public</span>';
+      const to = channel === 'private' ? formatParticipant(msg.recipientId)
+        : `<span class="ptl-msg-public">${channel === 'spectators' ? 'spectator chat' : 'public'}</span>`;
       const body = msg.message ? `<span class="ptl-msg-body">${messageHtml(msg.message)}</span>` : `<span class="ptl-msg-body">${msg.length ?? '?'} chars</span>`;
       events.push({ ts: msg.ts, type: 'msg-sent', label: `${badge} → ${to} ${body}` });
     } else if (msg.recipientName === name) {
@@ -7517,6 +7552,12 @@ document.querySelectorAll('section:not(#ws-section) h2').forEach(h2 => {
       if (el !== h2) el.style.display = collapsing ? 'none' : '';
     });
   });
+});
+
+document.getElementById('toggle-msg-readable').addEventListener('click', (e) => {
+  readableMessagesOnly = !readableMessagesOnly;
+  e.target.classList.toggle('toggle-btn-active', readableMessagesOnly);
+  renderMessages();
 });
 
 document.getElementById('toggle-night').addEventListener('click', (e) => {
