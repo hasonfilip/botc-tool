@@ -52,8 +52,10 @@
 //           character in that input is an ability someone now has (Philosopher,
 //           Apprentice, Alchemist → the holder; Boffin → the Demon; Plague
 //           Doctor → the Storyteller). From that night on it gets its own step at
-//           that character's place in the night order. (The Cannibal's comes
-//           from the last executed good player.)
+//           that character's place in the night order. latest: 'i<n>' — the
+//           newest night with that input filled decides, even if it grants
+//           nothing; poisonIfEvil: 'i<n>' — if that player is evil, the gained
+//           ability is poisoned (the Cannibal: newest executee, evil = fake).
 //   confirm: not a wake — shown above the night order as something to check
 //           (e.g. whose ability the Cannibal has), not as a step
 //   first / other: overrides for the first night / other nights
@@ -165,7 +167,7 @@ const BOTC_NIGHT_ACTIONS = {
   tinker:       { wake: 'none' },
   moonchild:    { wake: 'none', dead: true, when: 'The Moonchild is due to kill a good player' },
   sweetheart:   { wake: 'none', dead: true, when: 'The Sweetheart died' },
-  cannibal:     { confirm: true, fields: { i0: 'note', i1: 'note' }, grants: { from: 'i1' } }, // not woken: whose ability they have, shown to confirm above the order
+  cannibal:     { confirm: true, fields: { i0: 'note', i1: 'note' }, grants: { from: 'i1', latest: 'i0', poisonIfEvil: 'i0' } }, // not woken: whose ability they have, shown to confirm above the order
   plaguedoctor: { wake: 'none', dead: true, when: 'The Plague Doctor died', fields: { i0: 'note' }, grants: { from: 'i0', to: 'storyteller' } },
   hatter:       { wake: 'none', dead: true, when: 'The Hatter died today or tonight' },
   damsel:       { wake: 'none', notify: [{ to: 'minions', tokens: ['role:damsel'] }],

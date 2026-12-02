@@ -4823,6 +4823,9 @@ function playerRoleInfo(p) {
   };
 }
 
+// Evil by their alignment if botc.app knows it, else by their character's team.
+const isEvilPlayer = (p) => p.alignment ? p.alignment === 'evil' : ['minion', 'demon'].includes(teamOfPlayer(p));
+
 // Good/evil as 'g'/'e', falling back to the team-implied default for townsfolk/
 // outsider/minion/demon (they're always one or the other) — only travellers can
 // genuinely have no alignment at all.
@@ -6834,16 +6837,24 @@ function gainedAbilities(night) {
     if (!k.startsWith(prefix)) continue;
     const [, n, id, ...name] = k.split('|');
     const g = _nightActions()[id]?.grants;
-    const v = g && st.inputs?.[g.from];
-    if (!v || Number(n) > night) continue;
+    if (!g || Number(n) > night) continue;
+    const v = st.inputs?.[g.from];
+    // `latest`: the newest night with that input filled decides, even when it
+    // grants nothing (the Cannibal's newest executee replaces the old one).
+    if (!(g.latest ? st.inputs?.[g.latest] : v)) continue;
     const slot = `${id}|${name.join('|')}`;
-    if (!latest[slot] || Number(n) >= latest[slot].n) latest[slot] = { n: Number(n), via: id, name: name.join('|'), role: _normalizeId(v), to: g.to ?? 'holder' };
+    if (!latest[slot] || Number(n) >= latest[slot].n) {
+      const from = g.poisonIfEvil && playerByNotesName(st.inputs[g.poisonIfEvil]);
+      latest[slot] = { n: Number(n), via: id, name: name.join('|'), role: v ? _normalizeId(v) : null, to: g.to ?? 'holder',
+        droison: from && isEvilPlayer(from) ? `${dn(st.inputs[g.poisonIfEvil])} was evil — poisoned (${scriptRoleFor(id).name ?? id})` : null };
+    }
   }
   const out = [];
   for (const g of Object.values(latest)) {
+    if (!g.role) continue;
     const src = playerByNotesName(g.name);
     if (g.to === 'demon') playersOfTeam('demon').forEach(p => out.push({ player: p, bundledId: g.role, via: g.via }));
-    else if (src) out.push({ player: src, bundledId: g.role, via: g.via, stOnly: g.to === 'storyteller' });
+    else if (src) out.push({ player: src, bundledId: g.role, via: g.via, stOnly: g.to === 'storyteller', droison: g.droison });
   }
   // Not when their token was already swapped to that character.
   return out.filter(x => bundledRoleOf(x.player) !== x.bundledId);
@@ -6885,7 +6896,7 @@ function buildNightSteps(night) {
     const isNew = !nightSteps[key];
     const step = (nightSteps[key] ??= { inputs: {}, src: {}, done: false });
     step.notified ??= {};
-    if (gained) { step.via = gained.via; step.stOnly = !!gained.stOnly; }
+    if (gained) { step.via = gained.via; step.stOnly = !!gained.stOnly; step.droison = gained.droison ?? null; }
     const c = stepCtx(key, step, bundledId, player, night);
     if (isNew) step.baseline = reminderBaseline(c);
     const wasDone = step.done;
@@ -7236,7 +7247,9 @@ function stepWarnings(c) {
     const reasons = droisonReasons(player);
     for (const why of reasons) out.push({ level: 'may', droison: true, text: `${why} — ${effect}` });
     // Poisoned / made drunk by one of tonight's steps (not yet in the grimoire).
-    const bySteps = !reasons.length && droisonedBySteps(player, night);
+    // A gained ability that comes poisoned (the Cannibal's evil executee).
+    if (step.droison) out.push({ level: 'may', droison: true, text: `${step.droison} — ${effect}` });
+    const bySteps = !reasons.length && !step.droison && droisonedBySteps(player, night);
     if (bySteps) out.push({ level: 'may', droison: true, text: `Chosen by the ${bySteps} tonight — ${effect}` });
   }
 
@@ -7419,9 +7432,11 @@ function renderNightStepsHtml(night) {
     const s = c.spec?.inputs?.[grantIdx];
     const v = c.step.inputs[`i${grantIdx}`];
     const gainedName = v ? (scriptRoleFor(_normalizeId(v)).name ?? v) : 'no ability';
+    const fromP = c.action.grants?.poisonIfEvil && playerByNotesName(c.step.inputs[c.action.grants.poisonIfEvil]);
+    const poisoned = fromP && isEvilPlayer(fromP);
     const open = nightConfirmOpen === c.key;
     const title = c.step.inputs.i0 && grantIdx !== 0 ? `Suggested from ${dn(c.step.inputs.i0)} (last execution / Lunch reminder)` : '';
-    return `<div class="nstep-confirm-line" title="${esc(title)}">${esc(role.name ?? c.bundledId)} · ${esc(dn(displayName(c.player, c.player.seat)))} has ${esc(gainedName)}${v ? '’s ability' : ''}
+    return `<div class="nstep-confirm-line" title="${esc(title)}">${esc(role.name ?? c.bundledId)} · ${esc(dn(displayName(c.player, c.player.seat)))} has ${esc(gainedName)}${v ? '’s ability' : ''}${poisoned ? `<span class="nstep-confirm-droison"> — poisoned, ${esc(dn(c.step.inputs[c.action.grants.poisonIfEvil]))} was evil</span>` : ''}
       ${open && s ? nightStepInputHtml(c.key, s, grantIdx, c.step, 'note') : `<button class="link-btn link-btn-muted nstep-confirm-change" data-key="${esc(c.key)}">change</button>`}</div>`;
   }).join('');
 

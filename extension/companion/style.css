@@ -4032,3 +4032,4 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 .token-chip.chip-editing { box-shadow: 0 0 0 2px var(--accent); }
 .token-chip.chip-ghost { border: 1px dashed var(--muted); color: var(--muted); background: none; cursor: default; }
 .token-chip.chip-ghost:hover { filter: none; }
+.nstep-confirm-droison { color: #c6e87a; font-weight: 600; }

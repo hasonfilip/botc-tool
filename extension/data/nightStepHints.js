@@ -59,13 +59,14 @@ const BOTC_NIGHT_STEP_HINTS = (() => {
     washerwoman: (ctx, inputs) => roleOfTeam(ctx, inputs.i0, 'townsfolk', 'i2'),
     librarian: (ctx, inputs) => roleOfTeam(ctx, inputs.i0, 'outsider', 'i2'),
     investigator: (ctx, inputs) => roleOfTeam(ctx, inputs.i0, 'minion', 'i2'),
-    // The Cannibal has the ability of the last executee (if good): the most
-    // recent execution, else whoever carries their Lunch reminder.
+    // The Cannibal has the ability of the last executee: the most recent
+    // execution, else whoever carries their Lunch reminder. An evil executee
+    // poisons them; their character is still filled, as the fake ability the
+    // storyteller may wake them with (clear it to not wake them).
     cannibal: (ctx, inputs) => {
       const eaten = inputs.i0 || ctx.lastExecuted() || ctx.reminderCarrier('cannibal', 'Lunch');
       if (!eaten) return null;
-      const p = ctx.playerByName(eaten);
-      return { i0: eaten, i1: p && ['townsfolk', 'outsider'].includes(ctx.teamOf(p)) ? ctx.roleOfName(eaten) : null };
+      return { i0: eaten, i1: ctx.roleOfName(eaten) };
     },
     // Their character, for roles that learn a player's true character.
     undertaker: (ctx, inputs) => {
