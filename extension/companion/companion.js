@@ -8479,7 +8479,7 @@ function renderPreviewCard(entry) {
         ? `<div class="pv-chips">${info.players.map(previewPlayerChip).join('')}${info.empty ? `<span class="pv-chip pv-chip-empty" title="Free seats">+${info.empty} free</span>` : ''}</div>`
         : '<div class="pv-meta"><span class="pv-none">Nobody seated yet</span></div>')
       + (info.spectators.length
-        ? `<details class="pv-spec"><summary>${info.spectators.length} spectator${info.spectators.length === 1 ? '' : 's'}</summary><div class="pv-names">${esc(info.spectators.join(', '))}</div></details>`
+        ? `<details class="pv-spec" open><summary>${info.spectators.length} spectator${info.spectators.length === 1 ? '' : 's'}</summary><div class="pv-names">${esc(info.spectators.join(', '))}</div></details>`
         : '');
   }
   const seats = info ? `<span class="pv-seats" title="Players seated / seats">${info.players.length}/${info.seats}</span>` : '';
@@ -8499,8 +8499,8 @@ function renderPreviewCard(entry) {
 function renderSessions() {
   const list = document.getElementById('preview-list');
   if (!list || !sessionsOpen) return;
-  // Keep a <details> the user opened open across re-renders.
-  const openSpec = new Set([...list.querySelectorAll('.pv-card details[open]')].map(d => d.closest('.pv-card').dataset.session));
+  // Spectators show by default; keep a list the user collapsed closed across re-renders.
+  const closedSpec = new Set([...list.querySelectorAll('.pv-card details:not([open])')].map(d => d.closest('.pv-card').dataset.session));
   const n = sessionsNotice;
   document.getElementById('preview-notice').innerHTML = n
     ? `<span><strong>${esc(n.name)}</strong> ${esc(n.text)}</span>${n.canPin ? '<button type="button" class="link-btn" data-pv-notice="pin">Pin anyway</button>' : ''}<button type="button" class="pv-icon-btn" data-pv-notice="dismiss" aria-label="Dismiss">${PREVIEW_ICONS.close}</button>`
@@ -8532,7 +8532,7 @@ function renderSessions() {
     });
   }
   list.querySelectorAll('.pv-card').forEach(card => {
-    if (openSpec.has(card.dataset.session)) card.querySelector('details')?.setAttribute('open', '');
+    if (closedSpec.has(card.dataset.session)) card.querySelector('details')?.removeAttribute('open');
   });
 }
 
