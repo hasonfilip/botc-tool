@@ -591,6 +591,28 @@ function diffDeaths(prevPlayers, nextPlayers, processedIds, nameMap) {
   return events;
 }
 
+// A death undone by a revive of the same player within a minute, in the same
+// phase, is the storyteller fixing a misclick — not a death and a revival.
+// Both events are dropped. Real revivals (Professor, Shabaloth, …) come in a
+// later phase. botc.app itself keeps both history entries.
+const MISTAKEN_DEATH_MS = 60000;
+function dropMistakenDeaths(timeline) {
+  const drop = new Set();
+  const samePlayer = (a, b) => (a.playerId != null && String(a.playerId) === String(b.playerId)) || (a.name && a.name === b.name);
+  for (let i = 0; i < timeline.length; i++) {
+    const rev = timeline[i];
+    if (rev.type !== 'revive') continue;
+    for (let j = i - 1; j >= 0; j--) {
+      const ev = timeline[j];
+      if (ev.type === 'phase' || rev.ts - ev.ts >= MISTAKEN_DEATH_MS) break;
+      if (drop.has(ev) || !samePlayer(ev, rev)) continue;
+      if (ev.type === 'revive') break;
+      if (ev.type === 'death') { drop.add(ev); drop.add(rev); break; }
+    }
+  }
+  return drop.size ? timeline.filter(ev => !drop.has(ev)) : timeline;
+}
+
 async function pushStateToCompanion() {
   const tabId = await resolveCompanionTabId();
   if (tabId === null) return;
@@ -669,12 +691,16 @@ async function handleStatePayload(payload) {
 
   const merged = [...kept, ...newEvents].sort((a, b) => a.ts - b.ts);
   const seen = new Set();
-  const newTimeline = merged.filter(ev => {
+  const newTimeline = dropMistakenDeaths(merged.filter(ev => {
     const key = `${ev.ts}|${ev.type}|${ev.playerId ?? ''}|${ev.label ?? ''}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
-  });
+  }));
+  // A death the companion already has can only be taken back with a full refresh.
+  const kept2 = new Set(newTimeline);
+  const deathUndone = kept.some(ev => ev.type === 'death' && !kept2.has(ev));
+  const sentEvents = newEvents.filter(ev => kept2.has(ev));
 
   await store.set({
     latestState: payload.data,
@@ -683,7 +709,7 @@ async function handleStatePayload(payload) {
     nameMap,
   });
 
-  if (isNewGame || endCancelled) {
+  if (isNewGame || endCancelled || deathUndone) {
     // FULL_REFRESH makes an open companion drop its in-memory copies of the
     // old game — otherwise it keeps rendering them and writes them back into
     // the freshly cleared store on its next materialize/save pass.
@@ -692,7 +718,7 @@ async function handleStatePayload(payload) {
   }
 
   await sendToCompanion({ type: 'BOTC_UPDATE', payload, nameMap });
-  if (newEvents.length > 0) await sendToCompanion({ type: 'TIMELINE_EVENTS', events: newEvents });
+  if (sentEvents.length > 0) await sendToCompanion({ type: 'TIMELINE_EVENTS', events: sentEvents });
 }
 
 async function handleWsPayload(payload) {

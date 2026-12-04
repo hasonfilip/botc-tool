@@ -12,7 +12,7 @@ The header shows the session, phase, player and alive counts, script, storytelle
 
 ### For everyone
 
-- **Notes grid** — a cell per player per phase for role chips: ability inputs, tags and claims. Notes about a role whose player you don't know yet go in a role-notes table and move over once you assign it. Deaths, executions and revivals are added automatically. Click a player for their full history.
+- **Notes grid** — a cell per player per phase for role chips: ability inputs, tags and claims. Notes about a role whose player you don't know yet go in a role-notes table and move over once you assign it. Deaths, executions and revivals are added automatically; a death the storyteller undoes within a minute, in the same phase, counts as a misclick and is left out everywhere. Click a player for their full history.
 - **Nominations** — who nominated whom, the votes and the voters, tracked live.
 - **Conversations** and **Messages** — channel visits and direct messages, filterable by player.
 - **Interactions** — pick two characters to see how they interact: official jinxes, how-to-run notes and rulings from the official wiki and community archives, each with its source. Pick one to list everything recorded for it.
@@ -25,6 +25,7 @@ The header shows the session, phase, player and alive counts, script, storytelle
 - **Signals** — build a message from phrases, roles and players and send it to some or all players, optionally with a grimoire snapshot. Presets and history; a recipient's night step is offered as a suggestion.
 - **Player circle** — the live grimoire by seat: roles, alignment, nominating, marking for execution, and seat management (swap, shuffle, rotate, add, remove).
 - **Nomination alerts** — while you pick the nominator and nominee, flags what needs resolving on the spot (Virgin, Witch, Golem, Saint, Goblin, Riot, Pacifist, …), noting when the ability may be drunk/poisoned or a misregistration is your call. Seats that can't nominate or be nominated again today are dimmed.
+- **Raised hands** — when players raise their hands outside a nomination, each raised seat shows the order it went up in, and the middle of the circle lists them with how long after the first each one came, so you can see who was first.
 - **Shut up and listen** — an empty seat that nominates itself under nominee focus, so only the storyteller has the floor. Click again to undo.
 - **Vote clock** — nomination type, votes needed and speed, then run the count. Clock tools let you step, point or pattern the hand. Secret votes and the Big Wig's attorney appear when those characters are in play.
 - **Phase and timer** — next phase, gong, voice, a countdown timer with presets, and Good wins / Evil wins.

@@ -595,6 +595,24 @@
       });
   };
 
+  // Raised hands outside nominations. botc.app's session.raisedHands is a Map
+  // in raise order: raising adds the user at the end, changing the hand icon
+  // keeps their place, lowering removes them (so a re-raise goes last), and
+  // opening a nomination clears it. It holds no times, so each raise is
+  // stamped here when the store applies it; the 150ms state debounce would
+  // blur raises that land close together.
+  const handRaisedAt = new Map();
+  const syncRaisedHands = () => {
+    const raised = getStore()?.state?.session?.raisedHands;
+    if (!(raised instanceof Map)) return [];
+    for (const id of handRaisedAt.keys()) if (!raised.has(id)) handRaisedAt.delete(id);
+    const now = Date.now();
+    return [...raised.keys()].map(id => {
+      if (!handRaisedAt.has(id)) handRaisedAt.set(id, now);
+      return { id: String(id), at: handRaisedAt.get(id) };
+    });
+  };
+
   const buildState = () => {
     const storage = readStorage();
     const nameplates = scrapeNameplates();
@@ -697,6 +715,7 @@
       storytellers,
       storytellerNames,
       spectators: sessionSpectators(),
+      raisedHands: syncRaisedHands(),
       roles: scrapedRoles.length ? scrapedRoles : storageRoles,
       // Live store first: botc.app only mirrors the edition to localStorage
       // after its initial load, so a spectator who joins a running game (and
@@ -813,6 +832,7 @@
         post({ type: 'STORE_EVENT', name: 'textMessageIndicator', data: { senderId: String(senderId), recipientId: String(recipientId), length: length ?? null } });
       }
       if (mutation.type === 'session/setUsers' || mutation.type === 'session/updateUser') debouncedSend();
+      if (mutation.type === 'session/raiseHand' || mutation.type === 'session/setRaisedHands') { syncRaisedHands(); debouncedSend(); }
       if (mutation.type === 'session/addSignal' || mutation.type === 'session/clearSignals' || mutation.type.startsWith('session/') && /timer/i.test(mutation.type)) debouncedSend();
     });
   };

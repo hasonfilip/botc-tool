@@ -4167,3 +4167,36 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 .mh-delete:hover { color: var(--evil); }
 .gallery-history-link { margin-left: auto; font-size: 12px; font-weight: 400; }
 .gallery-result + .gallery-history-link { margin-left: 0; }
+
+/* Raised hands outside nominations: order badge on the seat, list mid-circle */
+.seat-raise-badge {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 20px;
+  min-width: 20px;
+  padding: 0 6px 0 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--bg);
+  z-index: 4;
+  pointer-events: none;
+}
+.seat-raise-badge.is-first { background: var(--accent); color: var(--on-accent); }
+.seat-raise-badge .btn-icon { margin: 0; vertical-align: 0; }
+.cp-hands { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; max-width: 320px; margin-top: 14px; font-size: 12px; color: var(--text2); }
+.cp-hands > .btn-icon { color: var(--muted); margin: 0; }
+.cp-hand { display: inline-flex; align-items: baseline; gap: 4px; }
+.cp-hand b { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cp-hand small { color: var(--muted); font-size: 11px; }
+.cp-hand.is-first { color: var(--accent-text); font-weight: 600; }
+.cp-hand.is-first b { color: var(--accent-text); }

@@ -1521,6 +1521,18 @@ function materializeStatusChips() {
   if (!fullTimeline.length) return false;
   let touched = false;
   let keysChanged = false;
+  // An auto chip whose event has left the timeline goes too: the background
+  // drops a death the storyteller undid right away (see dropMistakenDeaths).
+  // Chips carry their event's type and time; older chips without them stay.
+  const liveEvents = new Set(fullTimeline.filter(ev => ev.type === 'death' || ev.type === 'revive').map(ev => `${ev.type}|${ev.ts}`));
+  for (const [cellKey, chips] of Object.entries(cellTokens)) {
+    const keep = chips.filter(c => !(c.auto && c.type === 'tag' && c.evType && !liveEvents.has(`${c.evType}|${c.evTs}`)));
+    if (keep.length === chips.length) continue;
+    cellTokens[cellKey] = keep;
+    const cut = cellKey.lastIndexOf('|');
+    saveTokens(cellKey.slice(0, cut), cellKey.slice(cut + 1));
+    touched = true;
+  }
   for (const ev of fullTimeline) {
     if (ev.type !== 'death' && ev.type !== 'revive') continue;
     const player = ev.name ?? playerName(ev.playerId);
@@ -1537,10 +1549,10 @@ function materializeStatusChips() {
       let chip = null;
       if (ev.type === 'death') {
         if (!existing.some(c => c.type === 'tag' && (c.id === 'dead' || c.id === 'executed'))) {
-          chip = { type: 'tag', auto: true, ...classifyDeath(player, phase, ev) };
+          chip = { type: 'tag', auto: true, evType: ev.type, evTs: ev.ts, ...classifyDeath(player, phase, ev) };
         }
       } else if (!existing.some(c => c.type === 'tag' && c.id === 'revived')) {
-        chip = { type: 'tag', auto: true, id: 'revived', icon: '🌱', name: 'Revived' };
+        chip = { type: 'tag', auto: true, evType: ev.type, evTs: ev.ts, id: 'revived', icon: '🌱', name: 'Revived' };
       }
       materializedStatus.add(key);
       keysChanged = true;
@@ -1555,7 +1567,7 @@ function materializeStatusChips() {
       const want = classifyDeath(player, phase, ev);
       const idx = existing.findIndex(c => c.auto && c.type === 'tag' && (c.id === 'dead' || c.id === 'executed'));
       if (idx !== -1 && (existing[idx].id !== want.id || existing[idx].icon !== want.icon || existing[idx].name !== want.name)) {
-        existing[idx] = { type: 'tag', auto: true, ...want };
+        existing[idx] = { ...existing[idx], ...want };
         cellTokens[cellKey] = existing;
         saveTokens(player, phase);
         touched = true;
@@ -5810,6 +5822,29 @@ function circleNominationHtml(live) {
 
 // Phase readout parked in the middle of the circle: what part of the game it
 // is, and how many votes an execution needs right now.
+// Hands raised outside a nomination, in the order the storyteller's client
+// got them (see syncRaisedHands in page-bridge.js), mapped to seats. botc.app
+// hides them while a nomination is open and clears them when one opens.
+const ordinalSuffix = (n) => (n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
+function raisedHandOrder(players) {
+  if (pendingNomination || liveNominationState()) return [];
+  const bySeatId = new Map(players.filter(p => p.id).map(p => [String(p.id), p]));
+  const order = [];
+  for (const h of currentState?.raisedHands ?? []) {
+    const p = bySeatId.get(h.id);
+    if (p) order.push({ seat: p.seat, name: displayName(p, p.seat), at: h.at });
+  }
+  const first = order[0]?.at;
+  return order.map((h, i) => ({ ...h, rank: i + 1, after: first != null && h.at != null ? h.at - first : null }));
+}
+const fmtHandGap = (ms) => (ms < 10000 ? `+${(ms / 1000).toFixed(1)}s` : `+${Math.round(ms / 1000)}s`);
+
+function circleHandsHtml(order) {
+  if (!order.length) return '';
+  return `<span class="cp-hands">${ICON_SVG.hand}${order.map(h =>
+    `<span class="cp-hand${h.rank === 1 ? ' is-first' : ''}"><b>${h.rank}</b>${esc(dn(h.name))}${h.rank > 1 && h.after != null ? `<small>${fmtHandGap(h.after)}</small>` : ''}</span>`).join('')}</span>`;
+}
+
 function circlePhaseHtml(players) {
   const phase = currentState?.phase;
   if (!phase) return '';
@@ -5820,6 +5855,7 @@ function circlePhaseHtml(players) {
     + `<span class="cp-ordinal">The ${phaseOrdinal(phase)}</span>`
     + `<span class="cp-phase">${isNight ? 'Night' : 'Day'}</span>`
     + `<span class="cp-stats">${alive} alive · ${needed} ${needed === 1 ? 'vote' : 'votes'} to execute</span>`
+    + circleHandsHtml(raisedHandOrder(players))
     + `</div>`;
 }
 
@@ -6321,6 +6357,7 @@ function renderPlayers() {
   const badgeLock = playerActionMode ? ' seat-badge-locked' : '';
   const badgeDisabled = playerActionMode ? ' disabled' : '';
   const liveNom = liveNominationState();
+  const handRank = new Map(raisedHandOrder(players).map(h => [h.seat, h]));
   const seats = players.map((p, idx) => {
     const name = displayName(p, p.seat);
     const role = playerRoleInfo(p);
@@ -6365,6 +6402,7 @@ function renderPlayers() {
       <div class="seat-token-wrap">
         ${(p.status ?? []).includes('marked') ? `<span class="seat-mark-skull" title="Marked">${ICON_SVG.markSkull}</span>` : ''}
         ${liveNom?.hands.has(p.seat) ? `<span class="seat-hand-badge" title="${liveNom.counted ? 'Voted yes' : 'Hand up'}">${ICON_SVG.hand}</span>` : ''}
+        ${handRank.has(p.seat) ? (h => `<span class="seat-raise-badge${h.rank === 1 ? ' is-first' : ''}" title="Raised their hand ${h.rank}${ordinalSuffix(h.rank)}${h.rank > 1 && h.after != null ? ` (${fmtHandGap(h.after)} after the first)` : ''}">${ICON_SVG.hand}${h.rank}</span>`)(handRank.get(p.seat)) : ''}
         <span class="seat-num-badge">${p.seat + 1}</span>
         <button class="player-role-btn seat-token ${tokenColorClass}" data-seat="${p.seat}" title="${role ? esc(role.name) : 'Set role'}"${tokenFill}>${tokenLabel}</button>
         <button class="align-cycle-btn seat-align-badge ${alignClass}" data-seat="${p.seat}" title="Cycle alignment"></button>
