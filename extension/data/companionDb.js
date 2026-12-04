@@ -2,16 +2,24 @@
 (function (global) {
   const DB_NAME = 'botc-companion-db';
   // v3 also held the (since removed) player database; v4 drops its stores;
-  // v5 adds screenshots.
-  const DB_VERSION = 5;
+  // v5 adds screenshots; v6 adds matches.
+  const DB_VERSION = 6;
 
   const HANDLES = 'handles';  // FileSystemDirectoryHandle for the script library
   const CACHE = 'cache';      // key: arbitrary string — derived data worth not recomputing
   // keyPath id. { id, ts, image: Blob (png), thumb: Blob (jpeg), session,
   // gameId (botc.app's 'start' history entry id, null outside a game),
   // gameStartTs, phase, edition, storytellers, ended, isEvilWin } — gameId is
-  // what a future match history links screenshots by.
+  // what the match history (matches store) links screenshots by.
   const SCREENSHOTS = 'screenshots';
+  // keyPath id (botc.app's 'start' history entry id, same as a screenshot's
+  // gameId). A finished game's summary, frozen per 'end' entry: { id, endId, startTs, endTs, isEvilWin,
+  // edition, session, storytellers, viewer ('storyteller' | 'player' |
+  // 'spectator'), me, lastPhase,
+  // players: [{ seat, name, roleId, roleName, team, alignment, iconUrl, dead }],
+  // events: [{ ts, phase, name, kind }], favourite, note } — kind is
+  // Died/Executed/Exiled/Revived; favourite and note are the user's own.
+  const MATCHES = 'matches';
   const REMOVED = ['players', 'participations', 'games'];
 
   let _dbPromise = null;
@@ -31,6 +39,9 @@
           const shots = db.createObjectStore(SCREENSHOTS, { keyPath: 'id' });
           shots.createIndex('ts', 'ts');
           shots.createIndex('gameId', 'gameId');
+        }
+        if (!db.objectStoreNames.contains(MATCHES)) {
+          db.createObjectStore(MATCHES, { keyPath: 'id' }).createIndex('endTs', 'endTs');
         }
         for (const name of REMOVED) {
           if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name);
@@ -120,8 +131,50 @@
     await txDone(tx);
   }
 
+  // ── Match history ─────────────────────────────────────────────────────────
+
+  // Read-modify-write in one transaction, so the automatic re-save of a
+  // game and the user's star/note edits can't overwrite each other.
+  // fn(current record or null) returns the record to store, or null to skip.
+  async function updateMatch(id, fn) {
+    const db = await openDb();
+    const tx = db.transaction(MATCHES, 'readwrite');
+    const store = tx.objectStore(MATCHES);
+    let result = null;
+    const req = store.get(id);
+    req.onsuccess = () => {
+      result = fn(req.result ?? null);
+      if (result) store.put(result);
+    };
+    await txDone(tx);
+    return result;
+  }
+
+  // Newest first.
+  async function listMatches() {
+    const db = await openDb();
+    const tx = db.transaction(MATCHES, 'readonly');
+    return (await reqDone(tx.objectStore(MATCHES).index('endTs').getAll())).reverse();
+  }
+
+  // Resolves to the deleted record (null if there was none).
+  async function deleteMatch(id) {
+    const db = await openDb();
+    const tx = db.transaction(MATCHES, 'readwrite');
+    const store = tx.objectStore(MATCHES);
+    let removed = null;
+    const req = store.get(id);
+    req.onsuccess = () => {
+      removed = req.result ?? null;
+      if (removed) store.delete(id);
+    };
+    await txDone(tx);
+    return removed;
+  }
+
   global.CompanionDb = {
     saveDirHandle, loadDirHandle, setCached, getCached,
     addScreenshot, listScreenshots, getScreenshot, deleteScreenshot,
+    updateMatch, listMatches, deleteMatch,
   };
 })(typeof self !== 'undefined' ? self : this);

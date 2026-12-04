@@ -44,6 +44,7 @@
 		<div id="hdr-tools">
 			<button id="interactions-btn" class="header-icon-btn icon-only" title="Interactions — jinxes and rulings" aria-label="Interactions — jinxes and rulings"><svg class="btn-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="12" r="5.5"></circle><circle cx="15.5" cy="12" r="5.5"></circle></svg></button>
 			<button id="preview-btn" class="header-icon-btn icon-only" title="Sessions — see who is in other sessions" aria-label="Sessions — see who is in other sessions"><svg class="btn-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+			<button id="history-btn" class="header-icon-btn icon-only" title="History — finished games" aria-label="History — finished games"><svg class="btn-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg></button>
 			<span class="hdr-tools-sep" aria-hidden="true"></span>
 			<button id="shot-take" class="header-icon-btn icon-only" title="Take screenshot" aria-label="Take screenshot"><svg class="btn-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg></button>
 			<button id="shot-gallery" class="header-icon-btn icon-only" title="Screenshot gallery" aria-label="Screenshot gallery"><svg class="btn-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="m21 16-5-5-9 8"></path></svg></button>
@@ -376,6 +377,25 @@
 		<div id="gallery-body"></div>
 	</div>
 	<div id="gallery-overlay" class="side-panel-overlay modal-overlay"></div>
+
+	<div id="history-panel" class="side-panel modal-panel">
+		<div class="side-panel-header">
+			<span class="side-panel-title">History</span>
+			<button id="history-close" class="side-panel-close">✕</button>
+		</div>
+		<div id="history-tools">
+			<div class="mh-filters">
+				<div id="history-filter" class="seg" role="group" aria-label="Show games"></div>
+				<button id="history-fav-filter" type="button" class="toggle-btn script-lib-fav-filter-btn" aria-label="Only favourites" title="Only favourites">★</button>
+			</div>
+			<label class="shot-check" title="Save games you watch as a spectator, not just ones you play or tell">
+				<input id="history-record-spectated" type="checkbox" />
+				<span>Record spectated games</span>
+			</label>
+		</div>
+		<div id="history-body"></div>
+	</div>
+	<div id="history-overlay" class="side-panel-overlay modal-overlay"></div>
 
 	<div id="gallery-lightbox" hidden>
 		<img id="gallery-lightbox-img" alt="" />

@@ -565,9 +565,9 @@ function eventsFromHistory(history, nameMap, processedIds) {
       events.push({ ts: entry.time, type: 'ghostvote', playerId: pid, name: nameMap[pid] ?? null });
     } else if (entry.type === 'end') {
       const isEvilWin = entry.data?.isEvilWin;
-      events.push({ ts: entry.time, type: 'end', label: isEvilWin ? 'Evil wins' : 'Good wins', isEvilWin });
+      events.push({ ts: entry.time, type: 'end', label: isEvilWin ? 'Evil wins' : 'Good wins', isEvilWin, entryId: entry.id });
       if (entry.data?.players) {
-        events.push({ ts: entry.time, type: 'roles_revealed', roles: entry.data.players });
+        events.push({ ts: entry.time, type: 'roles_revealed', roles: entry.data.players, entryId: entry.id });
       }
     }
   }
@@ -657,7 +657,17 @@ async function handleStatePayload(payload) {
   const domEvents = diffDeaths(latestState?.players, payload.data.players, processedIds, nameMap);
   const newEvents = [...historyEvents, ...domEvents];
 
-  const merged = [...timeline, ...newEvents].sort((a, b) => a.ts - b.ts);
+  // A cancelled Good/Evil wins removes its 'end' entry from botc.app's
+  // history (and a re-click replaces it): drop timeline events of ends that
+  // are gone. Only while the game's start is still there — a cleared history
+  // isn't a cancel.
+  const historyIds = new Set(history.map(h => h.id));
+  const kept = startEntry
+    ? timeline.filter(ev => !((ev.type === 'end' || ev.type === 'roles_revealed') && ev.entryId != null && !historyIds.has(ev.entryId)))
+    : timeline;
+  const endCancelled = kept.length !== timeline.length;
+
+  const merged = [...kept, ...newEvents].sort((a, b) => a.ts - b.ts);
   const seen = new Set();
   const newTimeline = merged.filter(ev => {
     const key = `${ev.ts}|${ev.type}|${ev.playerId ?? ''}|${ev.label ?? ''}`;
@@ -673,7 +683,7 @@ async function handleStatePayload(payload) {
     nameMap,
   });
 
-  if (isNewGame) {
+  if (isNewGame || endCancelled) {
     // FULL_REFRESH makes an open companion drop its in-memory copies of the
     // old game — otherwise it keeps rendering them and writes them back into
     // the freshly cleared store on its next materialize/save pass.

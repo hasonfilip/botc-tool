@@ -126,6 +126,15 @@ const dn = (name) => {
   const chars = [...(name ?? '')]; // code points, so truncation can't split an emoji
   return chars.length > 20 ? chars.slice(0, 20).join('') + '…' : (name ?? '');
 };
+// The script's display name. botc.app gives the base scripts only an id (it
+// shows their name from its translations, editions.<id>.name); custom
+// scripts carry their own name, which may be empty.
+const BASE_EDITION_NAMES = { tb: 'Trouble Brewing', bmr: 'Bad Moon Rising', snv: 'Sects & Violets' };
+function editionName(state) {
+  const ed = state?.edition?.edition;
+  if (!ed) return null;
+  return ed.name || BASE_EDITION_NAMES[ed.id] || ((ed.id === 'custom' || ed.id === 'homebrew') ? 'Custom script' : null);
+}
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // botc.app sends chat text already HTML-escaped (&quot; etc.); undo that
@@ -328,7 +337,7 @@ function renderState(state) {
   aliveEl.innerHTML = `${ICON_SVG.heart}<b>${alive}</b> alive`;
   aliveEl.title = `${alive} of ${state.players.length} alive`;
   updateHeaderVotes();
-  const edition = state.edition?.edition?.name ?? '';
+  const edition = editionName(state) ?? '';
   document.getElementById('stat-edition').innerHTML = edition ? `${ICON_SVG.scroll}<span>${esc(edition)}</span>` : '';
 
   applyHighlights(); applyPinnedHighlights();
@@ -3318,10 +3327,7 @@ let galleryUrls = [];
 
 // The game in progress (or last ended) in this session, from botc.app's history.
 function currentGameInfo() {
-  const history = currentState?.history ?? [];
-  let start = null;
-  for (const h of history) if (h?.type === 'start') start = h;
-  const end = start ? history.find(h => h?.type === 'end' && (h.time ?? 0) >= (start.time ?? 0)) : null;
+  const { start, end } = matchEntries();
   return {
     gameId: start?.id ?? null,
     gameStartTs: start?.time ?? null,
@@ -3360,7 +3366,7 @@ async function takeScreenshot() {
       thumb: await makeThumb(image),
       session: st.session ?? null,
       phase: st.phase ? phaseLabel(st.phase) : null,
-      edition: st.edition?.edition?.name ?? null,
+      edition: editionName(st),
       storytellers: [...(st.storytellerNames ?? [])],
       ...currentGameInfo(),
     });
@@ -3369,6 +3375,7 @@ async function takeScreenshot() {
     return false;
   }
   if (galleryOpen) renderGallery();
+  if (historyOpen) renderHistory();
   return true;
 }
 
@@ -3412,7 +3419,11 @@ function closeLightbox() {
 async function renderGallery() {
   const body = document.getElementById('gallery-body');
   let shots = [];
-  try { shots = await CompanionDb.listScreenshots(); }
+  let recorded = new Set();
+  try {
+    shots = await CompanionDb.listScreenshots();
+    recorded = new Set((await CompanionDb.listMatches()).map(m => String(m.id)));
+  }
   catch (e) { body.innerHTML = `<p class="gallery-empty">Couldn't open the gallery: ${esc(String(e?.message ?? e))}</p>`; return; }
   galleryUrls.forEach(u => URL.revokeObjectURL(u));
   galleryUrls = [];
@@ -3444,7 +3455,9 @@ async function renderGallery() {
         </figcaption>
       </figure>`;
     }).join('');
-    return `<section class="gallery-group"><h3><span>${title}</span><span class="gallery-date">${fmtDate(first.gameStartTs ?? first.ts)}</span>${result}</h3><div class="gallery-grid">${items}</div></section>`;
+    const historyLink = first.gameId != null && recorded.has(String(first.gameId))
+      ? `<button class="link-btn gallery-history-link" data-history-open="${esc(String(first.gameId))}">View in history</button>` : '';
+    return `<section class="gallery-group"><h3><span>${title}</span><span class="gallery-date">${fmtDate(first.gameStartTs ?? first.ts)}</span>${result}${historyLink}</h3><div class="gallery-grid">${items}</div></section>`;
   }).join('');
 }
 
@@ -3525,6 +3538,8 @@ function setShotPopup(open) {
   });
 })();
 document.getElementById('gallery-body').addEventListener('click', async (e) => {
+  const historyLink = e.target.closest('[data-history-open]');
+  if (historyLink) { closeGallery(); openHistory(historyLink.dataset.historyOpen); return; }
   const id = e.target.closest('[data-shot]')?.dataset.shot;
   if (!id) return;
   if (e.target.closest('[data-shot-open]')) openLightbox(id);
@@ -3539,6 +3554,440 @@ document.getElementById('gallery-lightbox').addEventListener('click', closeLight
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !galleryOpen) return;
   if (!closeLightbox()) closeGallery();
+});
+
+// ── Match history ──
+// Every game that reaches Good wins / Evil wins is summarised into IndexedDB
+// (data/companionDb.js), keyed by botc.app's 'start' history entry id — the
+// same gameId screenshots carry. How botc.app ends a game (from its bundle):
+// - Good/Evil wins drops any earlier 'end' history entry and adds a new one
+//   whose data.players[seat] holds the storyteller's true role id and
+//   alignment ('g'/'e'), "is the X" tokens (Drunk etc.) already swapped in.
+// - The reveal then marks players 'revealed' one by one; only then does a
+//   player's or spectator's grimoire get that seat's role.
+// - Cancel (only before anyone is revealed) removes the 'end' entry and the
+//   game goes on; Close after a reveal stops the game and keeps it.
+// So the record is a snapshot taken once per 'end' entry: the end entry
+// already holds every true role, and after it the session carries on —
+// players leave or swap seats, another storyteller takes over — none of which
+// belongs to the finished game. It's only replaced when the end entry is (a
+// re-click with the other winner) and deleted when the end is cancelled.
+const DELETED_MATCHES_KEY = 'botc.deletedMatches';
+let historyOpen = false;
+let lastMatchKey = '';
+// Star and note of a game whose end was cancelled, put back if it ends again
+// (only for this companion's lifetime).
+const cancelledMatchExtras = new Map();
+let historyFavouritesOnly = false;
+// String id (as in data-match) → the record's real key, which may be a number.
+let historyMatchIds = new Map();
+let historyRenderPending = false;
+let historyFilter = 'all'; // all | player | storyteller | spectator
+// Games watched as a spectator are only recorded when this is on (off by
+// default). Turning it off keeps the spectated games already saved.
+const RECORD_SPECTATED_KEY = 'botc.recordSpectatedGames';
+let recordSpectated = false;
+try { recordSpectated = localStorage.getItem(RECORD_SPECTATED_KEY) === '1'; } catch { /* ignore */ }
+
+function deletedMatchIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(DELETED_MATCHES_KEY) || '[]')); } catch { return new Set(); }
+}
+
+function forgetMatch(id) {
+  // Remembered so the game still open in botc.app isn't saved straight back.
+  const ids = [...deletedMatchIds(), String(id)].slice(-50);
+  try { localStorage.setItem(DELETED_MATCHES_KEY, JSON.stringify(ids)); } catch { /* ignore */ }
+}
+
+const ALIGNMENT_BY_TEAM = { townsfolk: 'good', outsider: 'good', minion: 'evil', demon: 'evil' };
+
+// The current game's 'start' and (latest) 'end' history entries.
+function matchEntries() {
+  const history = currentState?.history ?? [];
+  let start = null;
+  for (const h of history) if (h?.type === 'start') start = h;
+  let end = null;
+  if (start) for (const h of history) if (h?.type === 'end' && (h.time ?? 0) >= (start.time ?? 0)) end = h;
+  return { start: start?.id != null ? start : null, end };
+}
+
+function matchViewer() {
+  const st = currentState;
+  if (amIStoryteller()) return 'storyteller';
+  return st?.myUserId && (st.players ?? []).some(p => p.id === st.myUserId) ? 'player' : 'spectator';
+}
+
+function matchSummary() {
+  const st = currentState;
+  const { start, end } = matchEntries();
+  if (!start || !end) return null;
+  const endTs = end.time ?? Date.now();
+
+  const phaseAt = (ts) => {
+    let label = null;
+    for (const e of fullTimeline) {
+      if (e.ts > ts) break;
+      if (e.type === 'phase') label = e.label;
+    }
+    return label;
+  };
+
+  const events = [];
+  for (const ev of fullTimeline) {
+    if (ev.ts > endTs || (ev.type !== 'death' && ev.type !== 'revive')) continue;
+    const name = ev.name ?? playerName(ev.playerId);
+    const phase = phaseAt(ev.ts);
+    let kind = 'Revived';
+    if (ev.type === 'death') {
+      kind = classifyDeath(name, phase ?? '', ev).name;
+      // The deciding execution has no Night after it; the game ending within
+      // the same minute stands in for one.
+      const nextPhase = fullTimeline.find(e => e.type === 'phase' && e.ts > ev.ts);
+      if (kind === 'Died' && phase?.startsWith('Day') && !nextPhase && endTs - ev.ts < 60000) kind = 'Executed';
+    }
+    events.push({ ts: ev.ts, phase, name, kind });
+  }
+
+  // Roles and alignments from the end entry: the storyteller's grimoire at
+  // the moment the game ended, true roles included. The grimoire seen here is
+  // only a fallback — for a player it holds their own token (a Drunk's
+  // Townsfolk) and is empty until the reveal reaches each seat.
+  const endPlayers = Array.isArray(end.data?.players) ? end.data.players : [];
+  const roleById = (id) => (st.roles ?? []).find(r => r.id === id) ?? _roles().find(r => r.id === _normalizeId(id));
+  const players = (st.players ?? []).map((p, i) => {
+    const ep = endPlayers[i];
+    const epRoleId = (typeof ep?.role === 'string' ? ep.role : ep?.role?.id) || '';
+    const roleId = epRoleId || p.roleId || '';
+    const role = roleId ? roleById(roleId) : null;
+    const team = role?.team || (roleId === p.roleId ? p.team : '') || '';
+    const epAlignment = ep?.alignment === 'e' ? 'evil' : ep?.alignment === 'g' ? 'good' : '';
+    const fallbackAlignment = epRoleId && epRoleId !== p.roleId ? '' : p.alignment;
+    return {
+      seat: p.seat,
+      name: p.name ?? null,
+      roleId,
+      roleName: role?.name || (roleId === p.roleId ? p.roleName : null) || roleId || null,
+      team,
+      alignment: epAlignment || fallbackAlignment || ALIGNMENT_BY_TEAM[team] || '',
+      // Only custom roles need their remote icon; bundled ones resolve by id.
+      iconUrl: role && !role.iconPath ? (role.iconUrl ?? null) : null,
+      dead: !!p.isDead || (Array.isArray(ep?.status) && ep.status.includes('dead')),
+    };
+  });
+
+  return {
+    id: start.id,
+    endId: end.id ?? null,
+    startTs: start.time ?? null,
+    endTs,
+    isEvilWin: !!end.data?.isEvilWin,
+    edition: editionName(st),
+    session: st.session ?? null,
+    storytellers: (st.storytellerNames ?? []).filter(Boolean),
+    viewer: matchViewer(),
+    me: (st.players ?? []).find(p => p.id && p.id === st.myUserId)?.name ?? null,
+    lastPhase: phaseAt(endTs),
+    players,
+    events,
+  };
+}
+
+// The snapshot is taken a few seconds after the end entry appears, so the
+// timeline events that arrive right behind the state (a death in the same
+// moment, the end itself) are in it; after that this game is left alone.
+const MATCH_SETTLE_MS = 3000;
+let matchSnapshotTimer = null;
+let matchSnapshotKey = ''; // `${start id}|${end id}` scheduled or saved
+
+async function archiveMatch() {
+  const { start, end } = matchEntries();
+  // A game with no end (any more) can't be in the history: its end was
+  // cancelled. Checked once per change, so a deleted record isn't re-deleted
+  // on every update.
+  const key = start ? `${start.id}|${end ? 'ended' : 'running'}` : '';
+  if (key !== lastMatchKey) {
+    lastMatchKey = key;
+    if (start && !end) {
+      clearTimeout(matchSnapshotTimer);
+      matchSnapshotKey = '';
+      try {
+        const removed = await CompanionDb.deleteMatch(start.id);
+        if (removed?.favourite || removed?.note) cancelledMatchExtras.set(String(start.id), { favourite: !!removed.favourite, note: removed.note ?? '' });
+      } catch { /* nothing saved */ }
+      if (historyOpen) renderHistory();
+    }
+  }
+  if (!start || !end) return;
+  const snapKey = `${start.id}|${end.id}`;
+  if (snapKey === matchSnapshotKey) return;
+  matchSnapshotKey = snapKey;
+  clearTimeout(matchSnapshotTimer);
+  matchSnapshotTimer = setTimeout(() => saveMatchSnapshot(snapKey), MATCH_SETTLE_MS);
+}
+
+async function saveMatchSnapshot(snapKey) {
+  const match = matchSummary();
+  // The game moved on (cancelled, re-ended, a new one) while settling.
+  if (!match || `${match.id}|${match.endId}` !== snapKey) return;
+  if ((match.viewer === 'spectator' && !recordSpectated) || deletedMatchIds().has(String(match.id))) return;
+  const stashed = cancelledMatchExtras.get(String(match.id));
+  try {
+    // An existing snapshot of this same end stays as it is — e.g. after the
+    // companion is reopened, by when the session may have changed.
+    await CompanionDb.updateMatch(match.id, (prev) => (prev && prev.endId === match.endId ? null : {
+      ...match,
+      favourite: prev?.favourite ?? stashed?.favourite ?? false,
+      note: prev?.note ?? stashed?.note ?? '',
+    }));
+    cancelledMatchExtras.delete(String(match.id));
+  } catch { matchSnapshotKey = ''; return; }
+  if (historyOpen) renderHistory();
+}
+
+const MATCH_KIND_ICON = {
+  Died: () => ICON_SVG.statusDied,
+  Executed: () => ICON_SVG.statusExecuted,
+  Exiled: () => ICON_SVG.logExile,
+  Revived: () => ICON_SVG.statusRevived,
+};
+const matchKindIcon = (kind) => MATCH_KIND_ICON[kind]?.() ?? '';
+
+// One seat: number, role (icon + name tinted by alignment), player, and how
+// they ended — blank when alive.
+function matchPlayerHtml(m, p) {
+  const icon = p.roleId ? _iconUrl({ id: p.roleId, iconUrl: p.iconUrl }) : null;
+  const last = [...m.events].reverse().find(e => e.name === p.name);
+  const fate = p.dead
+    ? (last && last.kind !== 'Revived'
+      ? `<span class="mh-fate mh-${esc(last.kind.toLowerCase())}" title="${esc(last.kind)}">${matchKindIcon(last.kind)}${esc(last.phase ?? '')}</span>`
+      : `<span class="mh-fate mh-died" title="Dead">${ICON_SVG.statusDied}</span>`)
+    : '';
+  const isMe = m.me && p.name === m.me;
+  return `<li class="mh-player${p.dead ? ' mh-dead' : ''}">
+    <span class="mh-seat">${p.seat + 1}</span>
+    <span class="mh-role-icon">${icon ? `<img src="${esc(icon)}" alt="" />` : ''}</span>
+    <span class="mh-role ${esc(p.alignment)}">${esc(p.roleName ?? '—')}</span>
+    <span class="mh-name">${esc(dn(p.name ?? `Seat ${p.seat + 1}`))}${isMe ? '<span class="mh-you">you</span>' : ''}</span>
+    ${fate}
+  </li>`;
+}
+
+// Deaths and revivals grouped under their phase.
+function matchTimelineHtml(m) {
+  const groups = [];
+  for (const e of m.events) {
+    if (groups.at(-1)?.phase !== e.phase) groups.push({ phase: e.phase, events: [] });
+    groups.at(-1).events.push(e);
+  }
+  return groups.map(g => `<li><span class="mh-phase">${esc(g.phase ?? '—')}</span><ul>${g.events.map(e =>
+    `<li class="mh-${esc(e.kind.toLowerCase())}">${matchKindIcon(e.kind)}<span class="mh-ev-name">${esc(dn(e.name))}</span><span class="mh-kind">${esc(e.kind.toLowerCase())}</span></li>`).join('')}</ul></li>`).join('');
+}
+
+// Screenshot thumbnails shown in the history; revoked on every re-render.
+let historyUrls = [];
+
+// focusId: a game to expand and scroll to (the gallery's "View in history").
+async function renderHistory(focusId = null) {
+  const body = document.getElementById('history-body');
+  // Rebuilding would throw away a note mid-typing; catch up on blur instead.
+  if (focusId == null && body.contains(document.activeElement) && document.activeElement.matches('textarea')) {
+    historyRenderPending = true;
+    return;
+  }
+  historyRenderPending = false;
+  let matches = [];
+  const shotsByGame = new Map();
+  try {
+    matches = await CompanionDb.listMatches();
+    // listScreenshots is newest first; a game's strip reads oldest first.
+    for (const s of (await CompanionDb.listScreenshots()).reverse()) {
+      if (s.gameId == null) continue;
+      const key = String(s.gameId);
+      if (!shotsByGame.has(key)) shotsByGame.set(key, []);
+      shotsByGame.get(key).push(s);
+    }
+  } catch (e) {
+    body.innerHTML = `<p class="gallery-empty">Couldn't open the history: ${esc(String(e?.message ?? e))}</p>`;
+    return;
+  }
+  if (!matches.length) {
+    body.innerHTML = '<p class="gallery-empty">No finished games yet. A game is saved here when it ends with Good wins or Evil wins.</p>';
+    return;
+  }
+  const counts = { all: matches.length, player: 0, storyteller: 0, spectator: 0 };
+  for (const m of matches) counts[m.viewer] = (counts[m.viewer] ?? 0) + 1;
+  const filters = [['all', 'All'], ['player', 'Played'], ['storyteller', 'Told'], ['spectator', 'Spectated']];
+  document.getElementById('history-filter').innerHTML = filters.map(([id, label]) =>
+    `<button class="btn btn-seg${historyFilter === id ? ' toggle-btn-active' : ''}" data-history-filter="${id}"${counts[id] ? '' : ' disabled'}>${label} <span class="mh-count">${counts[id]}</span></button>`).join('');
+  historyMatchIds = new Map(matches.map(m => [String(m.id), m.id]));
+  const favCount = matches.filter(m => m.favourite).length;
+  const favBtn = document.getElementById('history-fav-filter');
+  favBtn.classList.toggle('toggle-btn-active', historyFavouritesOnly);
+  favBtn.title = `Only favourites (${favCount})`;
+  matches = matches.filter(m => (historyFilter === 'all' || m.viewer === historyFilter) && (!historyFavouritesOnly || m.favourite));
+  if (!matches.length) {
+    body.innerHTML = '<p class="gallery-empty">No games match this filter.</p>';
+    return;
+  }
+  const open = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.match));
+  if (focusId != null) open.add(String(focusId));
+  historyUrls.forEach(u => URL.revokeObjectURL(u));
+  historyUrls = [];
+  const fmtTime = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const fmtDate = (ts) => new Date(ts).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  body.innerHTML = matches.map(m => {
+    const id = String(m.id);
+    const shots = (shotsByGame.get(id) ?? []).map(sh => {
+      const url = sh.thumb ? URL.createObjectURL(sh.thumb) : '';
+      if (url) historyUrls.push(url);
+      const caption = [sh.phase, fmtTime(sh.ts)].filter(Boolean).join(' · ');
+      return `<figure class="mh-shot"><button class="gallery-thumb" data-shot-open="${esc(sh.id)}" title="View">${url ? `<img src="${url}" alt="" loading="lazy" />` : ''}</button><figcaption>${esc(caption)}</figcaption></figure>`;
+    }).join('');
+    const meta = [
+      fmtDate(m.endTs),
+      `${m.players.length} players`,
+      m.lastPhase,
+      m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null,
+    ].filter(Boolean).map(esc).join('<span class="mh-sep">·</span>');
+    const viewer = m.viewer;
+    const noteLine = (m.note ?? '').trim().split('\n')[0];
+    const viewerTag = { storyteller: 'told', spectator: 'spectated' }[viewer];
+    const timeline = matchTimelineHtml(m);
+    return `<details class="mh-match" data-match="${esc(id)}"${open.has(id) ? ' open' : ''}>
+      <summary>
+        <button type="button" class="mh-fav${m.favourite ? ' active' : ''}" data-match-fav aria-pressed="${!!m.favourite}" aria-label="Favourite" title="Favourite">★</button>
+        <span class="mh-head-main">
+          <span class="mh-title">${esc(m.edition ?? 'Game')}${m.session ? `<span class="mh-session">${esc(m.session)}</span>` : ''}${viewerTag ? `<span class="mh-viewer mh-viewer-${viewer}">${viewerTag}</span>` : ''}</span>
+          <span class="mh-meta">${meta}</span>
+          ${noteLine ? `<span class="mh-note-line">${esc(noteLine)}</span>` : ''}
+        </span>
+        <span class="mh-result ${m.isEvilWin ? 'evil' : 'good'}">${m.isEvilWin ? 'Evil' : 'Good'} won</span>
+        <span class="mh-chevron" aria-hidden="true"></span>
+      </summary>
+      <div class="mh-body">
+        <section class="mh-sec mh-sec-players"><h4>Grimoire</h4><ol class="mh-players">${m.players.map(p => matchPlayerHtml(m, p)).join('')}</ol></section>
+        <section class="mh-sec mh-sec-timeline"><h4>Deaths</h4>${timeline ? `<ol class="mh-timeline">${timeline}</ol>` : '<p class="mh-empty">Nobody died.</p>'}</section>
+        ${shots ? `<section class="mh-sec mh-sec-wide"><h4>Screenshots</h4><div class="mh-shots">${shots}</div></section>` : ''}
+        <section class="mh-sec mh-sec-wide"><h4>Notes</h4><textarea class="mh-note" data-match-note rows="3" placeholder="Anything worth remembering about this game…">${esc(m.note ?? '')}</textarea></section>
+        <div class="mh-actions"><button class="link-btn link-btn-muted mh-delete" data-match-delete>${ICON_SVG.trash}Delete game</button></div>
+      </div>
+    </details>`;
+  }).join('');
+  if (focusId != null) {
+    const el = [...body.querySelectorAll('details[data-match]')].find(d => d.dataset.match === String(focusId));
+    el?.scrollIntoView({ block: 'start' });
+  }
+}
+
+function openHistory(focusId = null) {
+  historyOpen = true;
+  if (focusId != null) historyFilter = 'all';
+  document.getElementById('history-record-spectated').checked = recordSpectated;
+  const overlay = document.getElementById('history-overlay');
+  renderHistory(focusId);
+  overlay.classList.add('open');
+  document.getElementById('history-panel').classList.add('open');
+  document.getElementById('history-btn').classList.add('active');
+  requestAnimationFrame(() => overlay.classList.add('visible'));
+}
+
+function closeHistory() {
+  historyOpen = false;
+  document.getElementById('history-panel').classList.remove('open');
+  document.getElementById('history-btn').classList.remove('active');
+  const overlay = document.getElementById('history-overlay');
+  overlay.classList.remove('visible');
+  overlay.addEventListener('transitionend', () => { if (!historyOpen) overlay.classList.remove('open'); }, { once: true });
+}
+
+document.getElementById('history-btn').addEventListener('click', () => (historyOpen ? closeHistory() : openHistory()));
+document.getElementById('history-close').addEventListener('click', closeHistory);
+document.getElementById('history-overlay').addEventListener('click', closeHistory);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !historyOpen || galleryOpen) return;
+  if (!closeLightbox()) closeHistory();
+});
+document.getElementById('history-record-spectated').addEventListener('change', (e) => {
+  recordSpectated = e.target.checked;
+  try { localStorage.setItem(RECORD_SPECTATED_KEY, recordSpectated ? '1' : '0'); } catch { /* ignore */ }
+  // Picks up a spectated game that has already ended.
+  matchSnapshotKey = '';
+  archiveMatch();
+});
+document.getElementById('history-filter').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-history-filter]');
+  if (!btn || btn.disabled) return;
+  historyFilter = btn.dataset.historyFilter;
+  renderHistory();
+});
+document.getElementById('history-fav-filter').addEventListener('click', () => {
+  historyFavouritesOnly = !historyFavouritesOnly;
+  renderHistory();
+});
+
+// Notes save as you type (debounced) and on blur; the record is merged, not
+// replaced, so a re-save of the game in progress keeps them.
+const historyNoteTimers = new Map();
+async function saveMatchNote(textarea) {
+  const key = textarea.closest('[data-match]')?.dataset.match;
+  if (key == null || !historyMatchIds.has(key)) return;
+  clearTimeout(historyNoteTimers.get(key));
+  historyNoteTimers.delete(key);
+  const note = textarea.value;
+  try { await CompanionDb.updateMatch(historyMatchIds.get(key), (prev) => (prev && prev.note !== note ? { ...prev, note } : null)); }
+  catch { /* keep the text in the box; the next edit retries */ }
+  const line = note.trim().split('\n')[0];
+  const head = textarea.closest('details').querySelector('.mh-head-main');
+  let lineEl = head.querySelector('.mh-note-line');
+  if (line && !lineEl) { lineEl = document.createElement('span'); lineEl.className = 'mh-note-line'; head.appendChild(lineEl); }
+  if (lineEl) { if (line) lineEl.textContent = line; else lineEl.remove(); }
+}
+document.getElementById('history-body').addEventListener('input', (e) => {
+  const ta = e.target.closest('[data-match-note]');
+  if (!ta) return;
+  const key = ta.closest('[data-match]').dataset.match;
+  clearTimeout(historyNoteTimers.get(key));
+  historyNoteTimers.set(key, setTimeout(() => saveMatchNote(ta), 500));
+});
+document.getElementById('history-body').addEventListener('focusout', async (e) => {
+  const ta = e.target.closest('[data-match-note]');
+  if (!ta) return;
+  await saveMatchNote(ta);
+  if (historyRenderPending && historyOpen) renderHistory();
+});
+document.getElementById('history-body').addEventListener('keydown', (e) => {
+  // Escape leaves the note instead of closing the panel.
+  if (e.key === 'Escape' && e.target.closest('[data-match-note]')) { e.stopPropagation(); e.target.blur(); }
+});
+
+document.getElementById('history-body').addEventListener('click', async (e) => {
+  const shot = e.target.closest('[data-shot-open]');
+  if (shot) { openLightbox(shot.dataset.shotOpen); return; }
+  const details = e.target.closest('[data-match]');
+  if (!details) return;
+  const fav = e.target.closest('[data-match-fav]');
+  if (fav) {
+    // Inside <summary>: don't let the click fold the game open or shut.
+    e.preventDefault();
+    const key = details.dataset.match;
+    const id = historyMatchIds.get(key);
+    if (id === undefined) return;
+    let on = false;
+    try { on = !!(await CompanionDb.updateMatch(id, (prev) => (prev ? { ...prev, favourite: !prev.favourite } : null)))?.favourite; }
+    catch { return; }
+    if (historyFavouritesOnly && !on) { renderHistory(); return; }
+    fav.classList.toggle('active', on);
+    fav.setAttribute('aria-pressed', String(on));
+    return;
+  }
+  if (e.target.closest('[data-match-delete]')) {
+    if (!confirm('Delete this game from the history? It can’t be undone.')) return;
+    const match = (await CompanionDb.listMatches()).find(m => String(m.id) === details.dataset.match);
+    if (!match) return;
+    forgetMatch(match.id);
+    await CompanionDb.deleteMatch(match.id);
+    renderHistory();
+  }
 });
 
 document.getElementById('interactions-btn').addEventListener('click', () => (interactionsOpen ? closeInteractionsPanel() : openInteractionsPanel()));
@@ -8291,6 +8740,7 @@ function applyFullRefresh(response) {
   allTextMessages = response.textMessages ?? [];
   renderMessages();
   renderNotesGrid();
+  archiveMatch();
 }
 
 chrome.runtime.onMessage.addListener((message) => {
@@ -8310,6 +8760,7 @@ chrome.runtime.onMessage.addListener((message) => {
       }
       renderState(payload.data); patchTimelineNames(); materializeStatusChips(); renderTimeline(); renderNotesGrid(); refreshPlayerTimeline();
       if (nameMapGrew) { renderNominations(); renderChats(); renderMessages(); refreshPlayerTimeline(); }
+      archiveMatch();
     }
     else if (payload.type === 'WS_RECV' || payload.type === 'WS_SEND') { appendWsEvent(payload); }
     else if (payload.type === 'CONN') { applyConn(payload.data); }
@@ -8325,6 +8776,7 @@ chrome.runtime.onMessage.addListener((message) => {
     addTimelineEvents(message.events ?? []);
     renderNotesGrid();
     refreshPlayerTimeline();
+    archiveMatch();
   }
   if (message.type === 'NOMINATIONS_UPDATE') {
     const prev = pendingNomination;

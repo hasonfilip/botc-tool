@@ -17,6 +17,7 @@ The header shows the session, phase, player and alive counts, script, storytelle
 - **Conversations** and **Messages** — channel visits and direct messages, filterable by player.
 - **Interactions** — pick two characters to see how they interact: official jinxes, how-to-run notes and rulings from the official wiki and community archives, each with its source. Pick one to list everything recorded for it.
 - **Sessions** — look up other sessions without joining them, save a list, and join one.
+- **History** — every game that ends with Good wins or Evil wins is saved: script, session, storytellers, each seat's true role and alignment (the storyteller's grimoire at the end, so a player's history shows every role even before the reveal reaches them), who died, was executed or revived and when, and the winner. A cancelled end takes the game back out; a re-click with the other winner updates it. Star favourites and add your own notes to any game. Spectated games are recorded only if you switch that on. Filter by games you played, told or spectated, or by favourites; that game's screenshots appear in it, and the gallery links back to it; delete games you don't want.
 - **Logs** — the raw WebSocket stream, for debugging.
 
 ### For storytellers
@@ -100,7 +101,7 @@ botc.app page
 
 ## Privacy
 
-Game data stays in your browser. Game state is kept in session storage and cleared when the browser closes; your settings, presets and script folder are kept in the companion's local storage and IndexedDB.
+Game data stays in your browser. Game state is kept in session storage and cleared when the browser closes; your settings, presets, script folder, screenshots and game history are kept in the companion's local storage and IndexedDB.
 
 The companion page loads its fonts from Google Fonts, and a custom script can point to character icons hosted elsewhere. Those are the only requests made to anything other than botc.app. Roles, icons and all other data are bundled in `extension/data/`.
 

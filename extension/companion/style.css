@@ -4091,3 +4091,79 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 .token-chip.chip-ghost { border: 1px dashed var(--muted); color: var(--muted); background: none; cursor: default; }
 .token-chip.chip-ghost:hover { filter: none; }
 .nstep-confirm-droison { color: #c6e87a; font-weight: 600; }
+
+/* ── Match history ── */
+#history-panel { width: 760px; }
+#history-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 20px 4px; }
+#history-tools .shot-check { padding: 6px 10px; font-size: 12px; }
+.mh-filters { display: flex; align-items: center; gap: 8px; }
+.mh-count { color: var(--muted); font-weight: 400; margin-left: 2px; }
+.btn-seg.toggle-btn-active .mh-count { color: inherit; opacity: 0.7; }
+#history-body { flex: 1; overflow-y: auto; padding: 8px 20px 24px; }
+
+/* One card per game; the summary row is the always-visible header */
+.mh-match { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); transition: border-color 0.12s; }
+.mh-match:hover, .mh-match[open] { border-color: var(--border); }
+.mh-match summary { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 10px; padding: 10px 14px 10px 10px; cursor: pointer; list-style: none; }
+.mh-match summary::-webkit-details-marker { display: none; }
+.mh-fav { align-self: start; margin-top: 1px; padding: 2px 4px; border: none; background: none; font: 16px/1 inherit; color: var(--muted); opacity: 0.4; cursor: pointer; }
+.mh-fav:focus { outline: none; }
+.mh-fav:focus-visible { outline: 1px solid var(--accent); border-radius: 4px; opacity: 1; }
+.mh-match summary:hover .mh-fav { opacity: 0.8; }
+.mh-fav:hover { color: var(--text); opacity: 1; }
+.mh-fav.active { color: #f5c518; opacity: 1; }
+.mh-head-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mh-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.mh-session { font-size: 12px; font-weight: 400; color: var(--muted); }
+.mh-viewer { align-self: center; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); font-size: 10px; font-weight: 500; color: var(--text2); text-transform: uppercase; letter-spacing: 0.04em; }
+.mh-viewer-storyteller { color: var(--accent-text); border-color: var(--accent-soft); }
+.mh-meta { font-size: 12px; color: var(--muted); }
+.mh-sep { margin: 0 6px; opacity: 0.6; }
+.mh-note-line { font-size: 12px; font-style: italic; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mh-result { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mh-result.good { color: var(--good); background: rgba(95,143,234,0.12); }
+.mh-result.evil { color: var(--evil); background: rgba(255,107,97,0.12); }
+.mh-chevron { width: 8px; height: 8px; margin: 0 2px 3px 4px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform 0.15s; }
+.mh-match[open] .mh-chevron { transform: rotate(225deg); margin-bottom: -3px; }
+
+.mh-body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 16px 24px; padding: 4px 16px 14px; border-top: 1px solid var(--line); }
+.mh-sec h4 { margin: 10px 0 6px; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.mh-sec-wide { grid-column: 1 / -1; }
+.mh-sec-wide h4 { margin-top: 0; }
+.mh-empty { margin: 0; font-size: 12px; color: var(--muted); }
+
+.mh-players { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.mh-player { display: grid; grid-template-columns: 1.6em 22px minmax(0, 9em) minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 2px 6px; border-radius: 6px; font-size: 12.5px; }
+.mh-player:hover { background: var(--surface-2); }
+.mh-seat { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.mh-role-icon img { display: block; width: 22px; height: 22px; object-fit: contain; }
+.mh-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); }
+.mh-role.good { color: var(--good); }
+.mh-role.evil { color: var(--evil); }
+.mh-name { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--text); }
+.mh-you { padding: 0 5px; border-radius: 4px; border: 1px solid var(--accent-soft); font-size: 10px; color: var(--accent-text); }
+.mh-dead .mh-name { color: var(--dead); }
+.mh-dead .mh-role-icon img { filter: grayscale(0.7); opacity: 0.7; }
+.mh-fate { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mh-fate svg, .mh-timeline svg { flex-shrink: 0; }
+
+.mh-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.mh-timeline .mh-phase { display: block; margin-bottom: 2px; font-size: 11px; color: var(--muted); }
+.mh-timeline ul { list-style: none; margin: 0; padding: 0 0 0 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.mh-timeline ul li { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.mh-ev-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mh-kind { margin-left: auto; font-size: 11px; }
+.mh-executed, .mh-exiled { color: var(--evil) !important; }
+.mh-executed .mh-ev-name, .mh-exiled .mh-ev-name, .mh-revived .mh-ev-name { color: var(--text); }
+.mh-revived { color: var(--yes) !important; }
+
+.mh-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.mh-shot { margin: 0; display: flex; flex-direction: column; gap: 3px; }
+.mh-shot figcaption { font-size: 11px; color: var(--muted); }
+.mh-note { display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 54px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: 12px/1.45 var(--font); }
+.mh-note:focus { outline: none; border-color: var(--accent); }
+.mh-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: -6px; }
+.mh-delete { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.mh-delete:hover { color: var(--evil); }
+.gallery-history-link { margin-left: auto; font-size: 12px; font-weight: 400; }
+.gallery-result + .gallery-history-link { margin-left: 0; }

@@ -698,7 +698,15 @@
       storytellerNames,
       spectators: sessionSpectators(),
       roles: scrapedRoles.length ? scrapedRoles : storageRoles,
-      edition: storage.edition ?? null,
+      // Live store first: botc.app only mirrors the edition to localStorage
+      // after its initial load, so a spectator who joins a running game (and
+      // gets the script with the gamestate) never sees it there. Plain fields
+      // only — the store object is a Vue proxy postMessage can't clone.
+      edition: (() => {
+        const live = getStore()?.state?.edition;
+        if (!live?.id) return storage.edition ?? null;
+        return { edition: { id: live.id, name: live.name ?? null, author: live.author ?? null, isOfficial: live.isOfficial !== false }, theme: storage.edition?.theme ?? 0 };
+      })(),
       // Demon bluffs as role ids — live store first (the localStorage mirror
       // can lag behind or be missing), same source as the grimoire snapshot.
       bluffs: (() => {
