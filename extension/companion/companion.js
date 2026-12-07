@@ -32,6 +32,7 @@ let playerActionPickedSeat = null; // first seat picked during 'swap'/'nominate'
 let hoveredSeat = null; // seat under the cursor, for the nomination hand preview
 let materializedStatus = new Set(); // event keys already turned into a status chip — never recreate, even after edit/delete
 let playerMeta = {}; // { name: { roleId, roleName, roleTeam, roleIconUrl, alignment } }
+let playerMetaLoaded = false; // the grimoire sync must not save over stored meta before it's loaded
 let lastNotesKey = '';
 let notesFixedColWidths = null; // { player, role, align } in px — re-measured when names/roles/rows change, never shrunk
 let notesFixedKey = null;       // what the widths above were measured for
@@ -247,40 +248,55 @@ function enrichRoles(roles) {
   });
 }
 
-// Sync grimoire roles & alignments into playerMeta. The grimoire always wins
-// where it has a value, so changing a role in the app changes it in the notes
-// table. Synced values are marked (roleAuto/alignAuto) so that clearing them in
-// the grimoire clears them here too — manual assignments (popover, alignment
-// cycle) only stick for players the grimoire says nothing about.
 // A player's key in the notes table and playerMeta.
 const notesNameOf = (p) => p.name ?? `Seat ${p.seat + 1}`;
 
+// Sync grimoire roles & alignments into playerMeta — but only as changes:
+// a role or alignment set in the app is copied over when it changes there,
+// and never re-applied after that, so a later edit in the notes table sticks
+// until the app's value changes again. The last value seen in the app is kept
+// in the meta (gRole/gAlign) so this survives a reload. Values copied from the
+// app are marked roleAuto/alignAuto; clearing them in the app clears them here
+// only while they are still unedited.
+// A Good / Evil reminder token on the seat sets the alignment too, and beats
+// the seat's alignment field (the token is the more deliberate mark).
 function syncPlayerMetaFromGrimoire() {
+  if (!playerMetaLoaded) return;
   for (const player of currentState?.players ?? []) {
     const name = notesNameOf(player);
-    let meta = playerMeta[name];
+    const before = playerMeta[name];
+    let meta = before ?? {};
 
-    if (player.roleId) {
-      const roleObj = (currentState.roles ?? []).find(r => r.id === player.roleId)
-        ?? _roles().find(r => r.id === _normalizeId(player.roleId)); // travellers aren't on the script
-      playerMeta[name] = {
-        ...(meta ?? {}),
-        roleId: player.roleId,
-        roleName: player.roleName || roleObj?.name || player.roleId,
-        roleTeam: player.team || roleObj?.team || '',
-        roleIconUrl: _iconUrl(roleObj),
-        roleAuto: true,
-      };
-    } else if (!player.roleId && meta?.roleId && meta.roleAuto) {
-      playerMeta[name] = { ...meta, roleId: '', roleName: '', roleTeam: '', roleIconUrl: null, roleAuto: false };
+    const gRole = player.roleId || '';
+    if (gRole !== (meta.gRole ?? '')) {
+      if (gRole) {
+        const roleObj = (currentState.roles ?? []).find(r => r.id === gRole)
+          ?? _roles().find(r => r.id === _normalizeId(gRole)); // travellers aren't on the script
+        meta = {
+          ...meta,
+          roleId: gRole,
+          roleName: player.roleName || roleObj?.name || gRole,
+          roleTeam: player.team || roleObj?.team || '',
+          roleIconUrl: _iconUrl(roleObj),
+          roleAuto: true,
+        };
+      } else if (meta.roleAuto) {
+        meta = { ...meta, roleId: '', roleName: '', roleTeam: '', roleIconUrl: null, roleAuto: false };
+      }
+      meta = { ...meta, gRole };
     }
 
-    meta = playerMeta[name];
-    const alignment = player.alignment || '';
-    if (alignment) {
-      playerMeta[name] = { ...(meta ?? {}), alignment, alignAuto: true };
-    } else if (!alignment && meta?.alignment && meta.alignAuto) {
-      playerMeta[name] = { ...meta, alignment: '', alignAuto: false };
+    const alignToken = (player.reminders ?? []).findLast(r => r.role === 'good' || r.role === 'evil')?.role;
+    const gAlign = alignToken || player.alignment || '';
+    if (gAlign !== (meta.gAlign ?? '')) {
+      if (gAlign) meta = { ...meta, alignment: gAlign, alignAuto: true };
+      else if (meta.alignAuto) meta = { ...meta, alignment: '', alignAuto: false };
+      meta = { ...meta, gAlign };
+    }
+
+    if (meta !== (before ?? {})) {
+      playerMeta[name] = meta;
+      sendBg({ type: 'SAVE_PLAYER_META', name, meta });
     }
   }
 }
@@ -713,12 +729,23 @@ function playerTeamByName(name) {
   return metaTeam(playerMeta[name]);
 }
 
-// The team a notes row is coloured as: a set alignment beats the assigned
-// role's team (evil → demon colours, good → townsfolk).
+// The alignment a notes row is coloured by (good → blue, evil → red).
+// A set alignment always wins. Without one, a minion/demon role means evil —
+// nobody notes an evil role without good reason — but a good role means
+// nothing: players note what others claimed, and evil players claim good
+// roles. Only the storyteller's grimoire-synced roles are the truth.
+function metaAlignment(meta = {}) {
+  if (meta.alignment === 'good' || meta.alignment === 'evil') return meta.alignment;
+  const team = meta.roleTeam;
+  if (team === 'minion' || team === 'demon') return 'evil';
+  if ((team === 'townsfolk' || team === 'outsider') && meta.roleAuto && amIStoryteller()) return 'good';
+  return '';
+}
+
+// metaAlignment as a role-name colour class.
 function metaTeam(meta = {}) {
-  return meta.alignment === 'evil' ? 'demon'
-       : meta.alignment === 'good' ? 'townsfolk'
-       : meta.roleTeam ?? '';
+  const a = metaAlignment(meta);
+  return a === 'evil' ? 'demon' : a === 'good' ? 'townsfolk' : '';
 }
 
 function isStoryteller(userId) {
@@ -2358,21 +2385,13 @@ function savePlayerMeta(name) {
 }
 
 function metaNameColor(name) {
-  const team = metaTeam(playerMeta[name]);
-  if (team === 'demon' || team === 'minion') return 'var(--demon)';
-  if (team === 'townsfolk') return 'var(--townsfolk)';
-  if (team === 'outsider') return 'var(--outsider)';
-  if (team === 'traveller') return 'var(--traveller)';
-  return '';
+  const a = metaAlignment(playerMeta[name]);
+  return a === 'evil' ? 'var(--demon)' : a === 'good' ? 'var(--townsfolk)' : '';
 }
 
 function metaRowTint(name) {
-  const team = metaTeam(playerMeta[name]);
-  if (team === 'demon' || team === 'minion') return 'rgba(220,50,50,0.06)';
-  if (team === 'townsfolk') return 'rgba(99,179,237,0.06)';
-  if (team === 'outsider') return 'rgba(129,140,248,0.06)';
-  if (team === 'traveller') return 'rgba(192,132,252,0.06)';
-  return '';
+  const a = metaAlignment(playerMeta[name]);
+  return a === 'evil' ? 'rgba(220,50,50,0.06)' : a === 'good' ? 'rgba(99,179,237,0.06)' : '';
 }
 
 // ── Player meta role picker — sets the Notes meta role, not the game's ──
@@ -2552,7 +2571,12 @@ function renderNotesGrid() {
   const players = currentState.players;
 
   const extraRows = extraNoteRows();
-  const key = JSON.stringify([players.map(p => [p.name, p.team, p.isDead]), phases, mergePhases, extraRows]);
+  // Meta role & alignment are in the key: swapping one role for another of the
+  // same team in the app changes nothing else here.
+  const key = JSON.stringify([players.map(p => {
+    const m = playerMeta[notesNameOf(p)] ?? {};
+    return [p.name, p.team, p.isDead, m.roleId, m.alignment];
+  }), phases, mergePhases, extraRows, amIStoryteller()]);
   if (key === lastNotesKey) return;
   lastNotesKey = key;
 
@@ -8917,6 +8941,7 @@ function applyFullRefresh(response) {
   cellTokens = response.cellTokens ?? {};
   materializedStatus = new Set(response.materializedStatus ?? []);
   playerMeta = response.playerMeta ?? {};
+  playerMetaLoaded = true;
   renderState(response.state);
   if (response.timeline?.length) addTimelineEvents(response.timeline);
   allNominations = response.nominations ?? [];
