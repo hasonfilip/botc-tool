@@ -405,12 +405,12 @@
 	<div id="sessions-panel" class="side-panel modal-panel">
 		<div class="side-panel-header">
 			<span class="side-panel-title">Sessions</span>
+			<form id="preview-form">
+				<input id="preview-input" class="sig-custom-input" placeholder="Session name or link" autocomplete="off" spellcheck="false" />
+				<button type="submit" class="btn btn-sm">Add</button>
+			</form>
 			<button id="sessions-close" class="side-panel-close">✕</button>
 		</div>
-		<form id="preview-form">
-			<input id="preview-input" class="sig-custom-input" placeholder="Add a session: name or botc.app link…" autocomplete="off" spellcheck="false" />
-			<button type="submit" class="btn btn-sm">Add</button>
-		</form>
 		<div id="preview-notice" hidden></div>
 		<div id="preview-list"></div>
 	</div>

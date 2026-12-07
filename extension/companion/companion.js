@@ -3756,49 +3756,126 @@ async function saveMatchSnapshot(snapKey) {
   if (historyOpen) renderHistory();
 }
 
-const MATCH_KIND_ICON = {
-  Died: () => ICON_SVG.statusDied,
-  Executed: () => ICON_SVG.statusExecuted,
-  Exiled: () => ICON_SVG.logExile,
-  Revived: () => ICON_SVG.statusRevived,
-};
-const matchKindIcon = (kind) => MATCH_KIND_ICON[kind]?.() ?? '';
-
-// One seat: number, role (icon + name tinted by alignment), player, and how
-// they ended — blank when alive.
-function matchPlayerHtml(m, p) {
-  const icon = p.roleId ? _iconUrl({ id: p.roleId, iconUrl: p.iconUrl }) : null;
-  const last = [...m.events].reverse().find(e => e.name === p.name);
-  const fate = p.dead
-    ? (last && last.kind !== 'Revived'
-      ? `<span class="mh-fate mh-${esc(last.kind.toLowerCase())}" title="${esc(last.kind)}">${matchKindIcon(last.kind)}${esc(last.phase ?? '')}</span>`
-      : `<span class="mh-fate mh-died" title="Dead">${ICON_SVG.statusDied}</span>`)
-    : '';
-  const isMe = m.me && p.name === m.me;
-  return `<li class="mh-player${p.dead ? ' mh-dead' : ''}">
-    <span class="mh-seat">${p.seat + 1}</span>
-    <span class="mh-role-icon">${icon ? `<img src="${esc(icon)}" alt="" />` : ''}</span>
-    <span class="mh-role ${esc(p.alignment)}">${esc(p.roleName ?? '—')}</span>
-    <span class="mh-name">${esc(dn(p.name ?? `Seat ${p.seat + 1}`))}${isMe ? '<span class="mh-you">you</span>' : ''}</span>
-    ${fate}
-  </li>`;
+// A seat's role token: the role's icon in its alignment's colour (bundled
+// icons come as <id>_g / <id>_e), dimmed and shrouded when the seat ended dead.
+function matchTokenHtml(p, { title = true, cls = '' } = {}) {
+  let icon = p.roleId ? _iconUrl({ id: p.roleId, iconUrl: p.iconUrl }) : null;
+  if (icon && p.alignment === 'evil') icon = icon.replace(/_g\.webp$/, '_e.webp');
+  else if (icon && p.alignment === 'good') icon = icon.replace(/_e\.webp$/, '_g.webp');
+  const tip = title ? ` title="${esc([p.roleName, dn(p.name ?? `Seat ${p.seat + 1}`)].filter(Boolean).join(' — '))}"` : '';
+  return `<span class="mh-tok ${esc(p.alignment)}${p.dead ? ' mh-tok-dead' : ''} ${cls}"${tip}>${icon ? `<img src="${esc(icon)}" alt="" loading="lazy" />` : ''}</span>`;
 }
 
-// Deaths and revivals grouped under their phase.
-function matchTimelineHtml(m) {
-  const groups = [];
-  for (const e of m.events) {
-    if (groups.at(-1)?.phase !== e.phase) groups.push({ phase: e.phase, events: [] });
-    groups.at(-1).events.push(e);
-  }
-  return groups.map(g => `<li><span class="mh-phase">${esc(g.phase ?? '—')}</span><ul>${g.events.map(e =>
-    `<li class="mh-${esc(e.kind.toLowerCase())}">${matchKindIcon(e.kind)}<span class="mh-ev-name">${esc(dn(e.name))}</span><span class="mh-kind">${esc(e.kind.toLowerCase())}</span></li>`).join('')}</ul></li>`).join('');
+// Seats around a circle, as in the town square; `inner` sits in the middle.
+function matchRingHtml(m, { size, radius, seat, inner }) {
+  const n = m.players.length || 1;
+  const c = size / 2;
+  const seats = m.players.map((p, k) => {
+    const a = -Math.PI / 2 + (k * 2 * Math.PI) / n;
+    return `<div class="mh-ring-seat" style="left:${(c + radius * Math.cos(a)).toFixed(1)}px;top:${(c + radius * Math.sin(a)).toFixed(1)}px">${seat(p)}</div>`;
+  }).join('');
+  return `<div class="mh-ring" style="width:${size}px;height:${size}px">${seats}<div class="mh-ring-center">${inner}</div></div>`;
+}
+
+const matchViewerTag = (m) => ({ storyteller: 'told', spectator: 'spectated', player: 'played' })[m.viewer] ?? '';
+const matchMe = (m) => (m.me ? m.players.find(p => p.name === m.me) : null);
+
+function matchCardHtml(m, fmtDate) {
+  const id = String(m.id);
+  const me = matchMe(m);
+  const noteLine = (m.note ?? '').trim().split('\n')[0];
+  const n = m.players.length;
+  const tok = n > 12 ? 22 : 26;
+  const ring = matchRingHtml(m, {
+    size: 136, radius: 56,
+    seat: (p) => matchTokenHtml(p, { cls: tok === 22 ? 'mh-tok-sm' : '' }),
+    inner: `<b>${m.isEvilWin ? 'Evil' : 'Good'}</b><span>won${m.lastPhase ? ` · ${esc(m.lastPhase)}` : ''}</span>`,
+  });
+  const meta = [fmtDate(m.endTs), m.session, m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null]
+    .filter(Boolean).map(esc).join('<span class="mh-sep">·</span>');
+  return `<div class="mh-card ${m.isEvilWin ? 'evil' : 'good'}" data-match="${esc(id)}" data-match-open tabindex="0" role="button" aria-label="${esc(m.edition ?? 'Game')} — open">
+    <div class="mh-card-top">
+      <button type="button" class="mh-fav${m.favourite ? ' active' : ''}" data-match-fav aria-pressed="${!!m.favourite}" aria-label="Favourite" title="Favourite">★</button>
+      <span class="mh-viewer mh-viewer-${esc(m.viewer)}">${matchViewerTag(m)}</span>
+      ${ring}
+    </div>
+    <div class="mh-card-info">
+      <span class="mh-card-title">${esc(m.edition ?? 'Game')}</span>
+      <span class="mh-meta">${meta}</span>
+      ${me ? `<span class="mh-mine">${matchTokenHtml(me, { cls: 'mh-tok-xs' })}You were the <span class="mh-role ${esc(me.alignment)}">${esc(me.roleName ?? '—')}</span>${me.dead ? '<span class="mh-sep">·</span><span class="mh-muted">died</span>' : ''}</span>` : ''}
+      ${noteLine ? `<span class="mh-note-line">“${esc(noteLine)}”</span>` : ''}
+    </div>
+  </div>`;
+}
+
+// How a seat ended: its last death (or exile) and the phase it happened in;
+// blank when alive at the end.
+function matchFateHtml(m, p) {
+  if (!p.dead) return '<span class="mh-fate"></span>';
+  const last = [...m.events].reverse().find(e => e.name === p.name);
+  if (!last || last.kind === 'Revived') return '<span class="mh-fate mh-died">Dead</span>';
+  return `<span class="mh-fate mh-${esc(last.kind.toLowerCase())}">${esc(last.kind)}${last.phase ? ` · ${esc(last.phase)}` : ''}</span>`;
+}
+
+// The recap of one game: a calm list of seats — token, role, player, how they
+// ended — under a header with the result, then the note, then screenshots.
+function matchDetailHtml(m, shots, fmtDate) {
+  const id = String(m.id);
+  const n = m.players.length;
+  const alive = m.players.filter(p => !p.dead).length;
+  // The seats as a little emblem: a dot per seat by alignment, faded when dead.
+  const emblem = m.players.map((p, k) => {
+    const a = -Math.PI / 2 + (k * 2 * Math.PI) / (n || 1);
+    return `<i class="${esc(p.alignment)}${p.dead ? ' dead' : ''}" style="left:${(38 + 30 * Math.cos(a)).toFixed(1)}px;top:${(38 + 30 * Math.sin(a)).toFixed(1)}px"></i>`;
+  }).join('');
+  const meta = [
+    fmtDate(m.endTs),
+    m.session,
+    m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null,
+  ].filter(Boolean).map(esc).join('<span class="mh-sep">·</span>');
+  const rows = m.players.map(p => `<li class="mh-seat-row${p.dead ? ' mh-dead' : ''}">
+    <span class="mh-seat">${p.seat + 1}</span>
+    ${matchTokenHtml(p)}
+    <span class="mh-role ${esc(p.alignment)}">${esc(p.roleName ?? '—')}</span>
+    <span class="mh-name">${esc(dn(p.name ?? `Seat ${p.seat + 1}`))}${m.me && p.name === m.me ? '<span class="mh-you">you</span>' : ''}</span>
+    ${matchFateHtml(m, p)}
+  </li>`).join('');
+  return `<div class="mh-detail" data-match="${esc(id)}">
+    <div class="mh-detail-nav">
+      <button type="button" class="link-btn link-btn-muted" data-match-back>← All games</button>
+      <button type="button" class="link-btn link-btn-muted mh-delete" data-match-delete title="Delete this game from the history">${ICON_SVG.trash}Delete</button>
+    </div>
+    <div class="mh-sheet">
+      <div class="mh-banner">
+        <div class="mh-emblem ${m.isEvilWin ? 'evil' : 'good'}" aria-hidden="true">${emblem}</div>
+        <div class="mh-banner-main">
+          <h3>${esc(m.edition ?? 'Game')}<button type="button" class="mh-fav${m.favourite ? ' active' : ''}" data-match-fav aria-pressed="${!!m.favourite}" aria-label="Favourite" title="Favourite">★</button></h3>
+          <div class="mh-meta">${meta}<span class="mh-viewer mh-viewer-${esc(m.viewer)}">${matchViewerTag(m)}</span></div>
+        </div>
+        <div class="mh-result">
+          <span class="mh-win ${m.isEvilWin ? 'evil' : 'good'}">${m.isEvilWin ? 'Evil' : 'Good'} won</span>
+          <span class="mh-result-sub">${m.lastPhase ? `ended ${esc(m.lastPhase)} · ` : ''}${alive} of ${n} alive</span>
+        </div>
+      </div>
+      <textarea class="mh-note" data-match-note rows="1" placeholder="Add a note…" aria-label="Note">${esc(m.note ?? '')}</textarea>
+      <ol class="mh-seats">${rows}</ol>
+      ${shots ? `<section class="mh-sec"><h4>Screenshots</h4><div class="mh-shots">${shots}</div></section>` : ''}
+    </div>
+  </div>`;
+}
+
+// The note grows with its text instead of scrolling.
+function fitHistoryNote(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = `${ta.scrollHeight}px`;
 }
 
 // Screenshot thumbnails shown in the history; revoked on every re-render.
 let historyUrls = [];
+// The game open in the recap (its data-match id), or null for the cards.
+let historyDetail = null;
 
-// focusId: a game to expand and scroll to (the gallery's "View in history").
+// focusId: a game to open (the gallery's "View in history").
 async function renderHistory(focusId = null) {
   const body = document.getElementById('history-body');
   // Rebuilding would throw away a note mid-typing; catch up on blur instead.
@@ -3807,6 +3884,7 @@ async function renderHistory(focusId = null) {
     return;
   }
   historyRenderPending = false;
+  if (focusId != null) historyDetail = String(focusId);
   let matches = [];
   const shotsByGame = new Map();
   try {
@@ -3822,10 +3900,6 @@ async function renderHistory(focusId = null) {
     body.innerHTML = `<p class="gallery-empty">Couldn't open the history: ${esc(String(e?.message ?? e))}</p>`;
     return;
   }
-  if (!matches.length) {
-    body.innerHTML = '<p class="gallery-empty">No finished games yet. A game is saved here when it ends with Good wins or Evil wins.</p>';
-    return;
-  }
   const counts = { all: matches.length, player: 0, storyteller: 0, spectator: 0 };
   for (const m of matches) counts[m.viewer] = (counts[m.viewer] ?? 0) + 1;
   const filters = [['all', 'All'], ['player', 'Played'], ['storyteller', 'Told'], ['spectator', 'Spectated']];
@@ -3836,59 +3910,49 @@ async function renderHistory(focusId = null) {
   const favBtn = document.getElementById('history-fav-filter');
   favBtn.classList.toggle('toggle-btn-active', historyFavouritesOnly);
   favBtn.title = `Only favourites (${favCount})`;
-  matches = matches.filter(m => (historyFilter === 'all' || m.viewer === historyFilter) && (!historyFavouritesOnly || m.favourite));
-  if (!matches.length) {
-    body.innerHTML = '<p class="gallery-empty">No games match this filter.</p>';
-    return;
-  }
-  const open = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.match));
-  if (focusId != null) open.add(String(focusId));
   historyUrls.forEach(u => URL.revokeObjectURL(u));
   historyUrls = [];
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const fmtDate = (ts) => new Date(ts).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  body.innerHTML = matches.map(m => {
-    const id = String(m.id);
-    const shots = (shotsByGame.get(id) ?? []).map(sh => {
+
+  const detail = historyDetail != null && matches.find(m => String(m.id) === historyDetail);
+  if (!detail) historyDetail = null;
+  body.classList.toggle('mh-body-detail', !!detail);
+  if (detail) {
+    const shots = (shotsByGame.get(historyDetail) ?? []).map(sh => {
       const url = sh.thumb ? URL.createObjectURL(sh.thumb) : '';
       if (url) historyUrls.push(url);
       const caption = [sh.phase, fmtTime(sh.ts)].filter(Boolean).join(' · ');
       return `<figure class="mh-shot"><button class="gallery-thumb" data-shot-open="${esc(sh.id)}" title="View">${url ? `<img src="${url}" alt="" loading="lazy" />` : ''}</button><figcaption>${esc(caption)}</figcaption></figure>`;
     }).join('');
-    const meta = [
-      fmtDate(m.endTs),
-      `${m.players.length} players`,
-      m.lastPhase,
-      m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null,
-    ].filter(Boolean).map(esc).join('<span class="mh-sep">·</span>');
-    const viewer = m.viewer;
-    const noteLine = (m.note ?? '').trim().split('\n')[0];
-    const viewerTag = { storyteller: 'told', spectator: 'spectated' }[viewer];
-    const timeline = matchTimelineHtml(m);
-    return `<details class="mh-match" data-match="${esc(id)}"${open.has(id) ? ' open' : ''}>
-      <summary>
-        <button type="button" class="mh-fav${m.favourite ? ' active' : ''}" data-match-fav aria-pressed="${!!m.favourite}" aria-label="Favourite" title="Favourite">★</button>
-        <span class="mh-head-main">
-          <span class="mh-title">${esc(m.edition ?? 'Game')}${m.session ? `<span class="mh-session">${esc(m.session)}</span>` : ''}${viewerTag ? `<span class="mh-viewer mh-viewer-${viewer}">${viewerTag}</span>` : ''}</span>
-          <span class="mh-meta">${meta}</span>
-          ${noteLine ? `<span class="mh-note-line">${esc(noteLine)}</span>` : ''}
-        </span>
-        <span class="mh-result ${m.isEvilWin ? 'evil' : 'good'}">${m.isEvilWin ? 'Evil' : 'Good'} won</span>
-        <span class="mh-chevron" aria-hidden="true"></span>
-      </summary>
-      <div class="mh-body">
-        <section class="mh-sec mh-sec-players"><h4>Grimoire</h4><ol class="mh-players">${m.players.map(p => matchPlayerHtml(m, p)).join('')}</ol></section>
-        <section class="mh-sec mh-sec-timeline"><h4>Deaths</h4>${timeline ? `<ol class="mh-timeline">${timeline}</ol>` : '<p class="mh-empty">Nobody died.</p>'}</section>
-        ${shots ? `<section class="mh-sec mh-sec-wide"><h4>Screenshots</h4><div class="mh-shots">${shots}</div></section>` : ''}
-        <section class="mh-sec mh-sec-wide"><h4>Notes</h4><textarea class="mh-note" data-match-note rows="3" placeholder="Anything worth remembering about this game…">${esc(m.note ?? '')}</textarea></section>
-        <div class="mh-actions"><button class="link-btn link-btn-muted mh-delete" data-match-delete>${ICON_SVG.trash}Delete game</button></div>
-      </div>
-    </details>`;
-  }).join('');
-  if (focusId != null) {
-    const el = [...body.querySelectorAll('details[data-match]')].find(d => d.dataset.match === String(focusId));
-    el?.scrollIntoView({ block: 'start' });
+    body.innerHTML = matchDetailHtml(detail, shots, fmtDate);
+    body.querySelectorAll('[data-match-note]').forEach(fitHistoryNote);
+    body.scrollTop = 0;
+    return;
   }
+  if (!matches.length) {
+    body.innerHTML = '<p class="gallery-empty">No finished games yet. A game is saved here when it ends with Good wins or Evil wins.</p>';
+    return;
+  }
+  matches = matches.filter(m => (historyFilter === 'all' || m.viewer === historyFilter) && (!historyFavouritesOnly || m.favourite));
+  body.innerHTML = matches.length
+    ? `<div class="mh-grid">${matches.map(m => matchCardHtml(m, fmtDate)).join('')}</div>`
+    : '<p class="gallery-empty">No games match this filter.</p>';
+}
+
+// Back from a game's recap to the cards, keeping the scroll position.
+let historyGridScroll = 0;
+function openHistoryGame(id) {
+  historyGridScroll = document.getElementById('history-body').scrollTop;
+  historyDetail = String(id);
+  renderHistory();
+}
+async function closeHistoryGame() {
+  if (historyDetail == null) return false;
+  historyDetail = null;
+  await renderHistory();
+  document.getElementById('history-body').scrollTop = historyGridScroll;
+  return true;
 }
 
 function openHistory(focusId = null) {
@@ -3905,6 +3969,7 @@ function openHistory(focusId = null) {
 
 function closeHistory() {
   historyOpen = false;
+  historyDetail = null;
   document.getElementById('history-panel').classList.remove('open');
   document.getElementById('history-btn').classList.remove('active');
   const overlay = document.getElementById('history-overlay');
@@ -3917,7 +3982,9 @@ document.getElementById('history-close').addEventListener('click', closeHistory)
 document.getElementById('history-overlay').addEventListener('click', closeHistory);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !historyOpen || galleryOpen) return;
-  if (!closeLightbox()) closeHistory();
+  if (closeLightbox()) return;
+  if (historyDetail != null) closeHistoryGame();
+  else closeHistory();
 });
 document.getElementById('history-record-spectated').addEventListener('change', (e) => {
   recordSpectated = e.target.checked;
@@ -3930,10 +3997,12 @@ document.getElementById('history-filter').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-history-filter]');
   if (!btn || btn.disabled) return;
   historyFilter = btn.dataset.historyFilter;
+  historyDetail = null;
   renderHistory();
 });
 document.getElementById('history-fav-filter').addEventListener('click', () => {
   historyFavouritesOnly = !historyFavouritesOnly;
+  historyDetail = null;
   renderHistory();
 });
 
@@ -3948,15 +4017,11 @@ async function saveMatchNote(textarea) {
   const note = textarea.value;
   try { await CompanionDb.updateMatch(historyMatchIds.get(key), (prev) => (prev && prev.note !== note ? { ...prev, note } : null)); }
   catch { /* keep the text in the box; the next edit retries */ }
-  const line = note.trim().split('\n')[0];
-  const head = textarea.closest('details').querySelector('.mh-head-main');
-  let lineEl = head.querySelector('.mh-note-line');
-  if (line && !lineEl) { lineEl = document.createElement('span'); lineEl.className = 'mh-note-line'; head.appendChild(lineEl); }
-  if (lineEl) { if (line) lineEl.textContent = line; else lineEl.remove(); }
 }
 document.getElementById('history-body').addEventListener('input', (e) => {
   const ta = e.target.closest('[data-match-note]');
   if (!ta) return;
+  fitHistoryNote(ta);
   const key = ta.closest('[data-match]').dataset.match;
   clearTimeout(historyNoteTimers.get(key));
   historyNoteTimers.set(key, setTimeout(() => saveMatchNote(ta), 500));
@@ -3975,11 +4040,12 @@ document.getElementById('history-body').addEventListener('keydown', (e) => {
 document.getElementById('history-body').addEventListener('click', async (e) => {
   const shot = e.target.closest('[data-shot-open]');
   if (shot) { openLightbox(shot.dataset.shotOpen); return; }
+  if (e.target.closest('[data-match-back]')) { closeHistoryGame(); return; }
   const details = e.target.closest('[data-match]');
   if (!details) return;
   const fav = e.target.closest('[data-match-fav]');
   if (fav) {
-    // Inside <summary>: don't let the click fold the game open or shut.
+    // Inside a card: don't open the game.
     e.preventDefault();
     const key = details.dataset.match;
     const id = historyMatchIds.get(key);
@@ -3998,7 +4064,16 @@ document.getElementById('history-body').addEventListener('click', async (e) => {
     if (!match) return;
     forgetMatch(match.id);
     await CompanionDb.deleteMatch(match.id);
+    historyDetail = null;
     renderHistory();
+    return;
+  }
+  if (e.target.closest('[data-match-open]')) openHistoryGame(details.dataset.match);
+});
+document.getElementById('history-body').addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-match-open]')) {
+    e.preventDefault();
+    openHistoryGame(e.target.dataset.match);
   }
 });
 
@@ -8306,13 +8381,14 @@ function parsePreviewDescription(desc) {
   if (!m) return null; // generic site blurb — the session isn't running
   const names = (text) => (text || '').split(',').map(n => n.trim()).filter(Boolean);
   const players = [];
+  const order = []; // every seat in seat order: its entry, or null when free
   let empty = 0;
   for (const entry of names(m.groups.players)) {
     // Each seat reads "<status> <name>"; unclaimed ones are named "Seat N".
     const space = entry.indexOf(' ');
     const name = space === -1 ? '' : entry.slice(space + 1);
-    if (/^Seat \d+$/.test(name)) empty++;
-    else players.push(entry);
+    if (/^Seat \d+$/.test(name)) { empty++; order.push(null); }
+    else { players.push(entry); order.push(entry); }
   }
   return {
     language: m.groups.language,
@@ -8321,6 +8397,7 @@ function parsePreviewDescription(desc) {
     storytellers: names(m.groups.storytellers),
     seats: Number(m.groups.seats),
     players,
+    order,
     empty,
     spectators: names(m.groups.spectators),
     join: m.groups.join,
@@ -8437,20 +8514,69 @@ async function addPreviewSession(name) {
 const PREVIEW_ICONS = {
   refresh: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>',
   close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>',
+  eye: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
   pin: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 4 4H6l4-4z"></path><path d="M12 14v6"></path></svg>',
 };
 
 // A seat reads "<status> <name>". The plain white circle is by far the most
-// common status, and a row of them is just noise — draw it as a small dot and
+// common status, and a row of them is just noise — leave it out and
 // keep any other status emoji as it is.
-function previewPlayerChip(entry) {
+function previewSeat(entry) {
   const space = entry.indexOf(' ');
   const status = space === -1 ? '' : entry.slice(0, space);
   const name = space === -1 ? entry : entry.slice(space + 1);
-  const mark = /^[⚪○◯]️?$/.test(status)
-    ? '<span class="pv-dot"></span>'
-    : status ? `<span class="pv-status">${esc(status)}</span>` : '';
-  return `<span class="pv-chip">${mark}${esc(name)}</span>`;
+  return { name, status: /^[⚪○◯]️?$/.test(status) ? '' : status };
+}
+function previewPlayerName(entry) {
+  const { name, status } = previewSeat(entry);
+  return `<span class="pv-player">${esc(name)}${status ? `<span class="pv-status">${esc(status)}</span>` : ''}</span>`;
+}
+
+// The seats drawn as a ring, like the town square: a dot per seat in seat
+// order, filled when someone sits there, hollow when it's free. The count and
+// the phase sit in the middle.
+function previewRing(info, kind) {
+  const n = info.order.length || info.seats;
+  const c = 70, R = 60;
+  const r = Math.min(6.5, (Math.PI * R) / n * 0.62);
+  let dots = '';
+  for (let k = 0; k < n; k++) {
+    const a = -Math.PI / 2 + (k * 2 * Math.PI) / n;
+    const x = (c + R * Math.cos(a)).toFixed(1), y = (c + R * Math.sin(a)).toFixed(1);
+    const entry = info.order[k];
+    dots += entry
+      ? `<circle class="pv-seat" cx="${x}" cy="${y}" r="${r.toFixed(1)}"><title>${esc(previewSeat(entry).name)}</title></circle>`
+      : `<circle class="pv-seat-free" cx="${x}" cy="${y}" r="${(r - 0.8).toFixed(1)}"><title>Free seat</title></circle>`;
+  }
+  return `<div class="pv-ring pv-ring-${kind}">
+    <svg viewBox="0 0 140 140" aria-hidden="true"><circle class="pv-ring-track" cx="${c}" cy="${c}" r="${R}"></circle>${dots}</svg>
+    <div class="pv-ring-center" title="Players seated / seats">
+      <div class="pv-ring-count">${info.players.length}<span>/${info.seats}</span></div>
+      <div class="pv-ring-label">seated</div>
+      ${previewPhase(info.phase)}
+    </div>
+  </div>`;
+}
+
+// botc.app's phase reads like "🌙 Night 3", "☀️ Day 2" or "⏳ in between
+// games". Drop its emoji and style by kind instead: night and day get their own
+// colour and icon, anything else (between games, setup) stays quiet.
+const PREVIEW_PHASE_ICONS = {
+  night: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>',
+  day: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"></circle><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>',
+};
+function previewPhaseText(phase) {
+  const text = String(phase ?? '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+const previewPhaseKind = (phase) => {
+  const text = previewPhaseText(phase);
+  return /^night\b/i.test(text) ? 'night' : /^day\b/i.test(text) ? 'day' : 'other';
+};
+function previewPhase(phase) {
+  const text = previewPhaseText(phase);
+  const kind = previewPhaseKind(phase);
+  return `<span class="pv-phase pv-phase-${kind}">${PREVIEW_PHASE_ICONS[kind] ?? ''}${esc(text)}</span>`;
 }
 
 function renderPreviewCard(entry) {
@@ -8459,48 +8585,74 @@ function renderPreviewCard(entry) {
   const info = r.info;
   const here = currentState?.session === name;
   const inactive = !info && !r.error && !!r.at;
-  const link = `<a class="pv-name" href="https://botc.app/join/${esc(encodeURIComponent(name))}" target="_blank" rel="noopener" title="Open in botc.app">${esc(name)}</a>`;
+  const link = `<a class="pv-name" href="https://botc.app/join/${esc(encodeURIComponent(name))}" target="_blank" rel="noopener" title="${esc(name)} — open in botc.app">${esc(name)}</a>`;
   const pinBtn = `<button type="button" class="pv-icon-btn pv-pin${pinned ? ' on' : ''}" data-pv-action="pin" aria-pressed="${pinned}" title="${pinned ? 'Pinned: stays here while it isn’t running. Click to unpin' : 'Pin: keep it here while it isn’t running'}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(name)}">${PREVIEW_ICONS.pin}</button>`;
   const removeBtn = `<button type="button" class="pv-icon-btn" data-pv-action="remove" title="Remove" aria-label="Remove ${esc(name)}">${PREVIEW_ICONS.close}</button>`;
   const refreshBtn = `<button type="button" class="pv-icon-btn${r.spinning ? ' pv-spinning' : ''}" data-pv-action="refresh" title="Refresh" aria-label="Refresh ${esc(name)}">${PREVIEW_ICONS.refresh}</button>`;
-  if (inactive || (!info && !r.error)) {
+  if (inactive) {
     // Only pinned sessions stay listed while not running, so there unpinning
     // and removing are the same thing: just the ✕.
-    return `<div class="pv-card pv-compact${inactive ? ' pv-inactive' : ' pv-loading'}" data-session="${esc(name)}" title="${inactive ? 'Not running' : 'Loading…'}">
-      <div class="pv-head">${link}<span class="pv-head-actions">${refreshBtn}${inactive ? '' : pinBtn}${removeBtn}</span></div>
+    return `<div class="pv-card pv-compact pv-inactive" data-session="${esc(name)}" title="Not running">
+      <div class="pv-head">${link}<span class="pv-head-actions">${refreshBtn}${removeBtn}</span></div>
     </div>`;
   }
-  let body = '';
-  if (r.error) body = `<div class="pv-note pv-error">Couldn’t fetch: ${esc(r.error)}</div>`;
-  else {
-    const sts = info.storytellers.length ? esc(info.storytellers.join(', ')) : '<span class="pv-none">no storyteller</span>';
-    body = `<div class="pv-meta">${esc(info.edition)}<span class="pv-sep">·</span>${esc(info.language)}<span class="pv-sep">·</span><span class="pv-st" title="Storyteller">${ICON_SVG.storyteller ?? ''}${sts}</span></div>`
-      + (info.players.length
-        ? `<div class="pv-chips">${info.players.map(previewPlayerChip).join('')}${info.empty ? `<span class="pv-chip pv-chip-empty" title="Free seats">+${info.empty} free</span>` : ''}</div>`
-        : '<div class="pv-meta"><span class="pv-none">Nobody seated yet</span></div>')
-      + (info.spectators.length
-        ? `<details class="pv-spec" open><summary>${info.spectators.length} spectator${info.spectators.length === 1 ? '' : 's'}</summary><div class="pv-names">${esc(info.spectators.join(', '))}</div></details>`
-        : '');
+  if (!info && !r.error) {
+    // First fetch still on its way: a card of the same shape, the ring
+    // spinning and the details as placeholders, so the grid doesn't jump.
+    return `<div class="pv-card pv-skeleton" data-session="${esc(name)}" aria-busy="true">
+      <div class="pv-ring pv-ring-loading">
+        <svg viewBox="0 0 140 140" aria-hidden="true"><circle class="pv-ring-track" cx="70" cy="70" r="60"></circle><circle class="pv-ring-spin" cx="70" cy="70" r="60"></circle></svg>
+        <div class="pv-ring-center"><div class="pv-ring-label">${previewRateLimited() ? 'Waiting for botc.app…' : 'Loading…'}</div></div>
+      </div>
+      <div class="pv-info">
+        <div class="pv-head">${link}<span class="pv-head-actions">${pinBtn}${removeBtn}</span></div>
+        <div class="pv-sk-lines"><i style="width:62%"></i><i style="width:78%"></i><i style="width:40%"></i></div>
+        <div class="pv-sk-lines"><i style="width:92%"></i><i style="width:70%"></i></div>
+      </div>
+    </div>`;
   }
-  const seats = info ? `<span class="pv-seats" title="Players seated / seats">${info.players.length}/${info.seats}</span>` : '';
-  const action = here ? '<span class="pv-here">You’re here</span>'
+  const action = here ? '<span class="pv-here" title="You’re in this session">Joined</span>'
     : info ? `<button type="button" class="pv-text-btn pv-join" data-pv-action="join" title="${esc(info.join)}">Join</button>` : '';
+  const tools = `<span class="pv-head-actions">${refreshBtn}${pinBtn}${removeBtn}</span>`;
+  if (r.error) {
+    return `<div class="pv-card pv-card-error" data-session="${esc(name)}">
+      <div class="pv-info">
+        <div class="pv-head">${link}${tools}</div>
+        <div class="pv-note pv-error">Couldn’t fetch: ${esc(r.error)}</div>
+      </div>
+    </div>`;
+  }
+  const kind = previewPhaseKind(info.phase);
+  const sts = info.storytellers.length
+    ? `${ICON_SVG.storyteller ?? ''}${esc(info.storytellers.join(', '))}`
+    : '<span class="pv-none">none</span>';
+  const players = info.players.length
+    ? info.players.map(previewPlayerName).join('<span class="pv-sep"> · </span>')
+      + (info.empty ? `<span class="pv-sep"> · </span><span class="pv-free">${info.empty} free</span>` : '')
+    : '<span class="pv-none">Nobody seated yet</span>';
+  const spec = info.spectators.length
+    ? `${PREVIEW_ICONS.eye}<span><span class="pv-count">${info.spectators.length} watching</span> · ${esc(info.spectators.join(', '))}</span>`
+    : `${PREVIEW_ICONS.eye}<span>No spectators</span>`;
   return `<div class="pv-card${r.loading ? ' pv-loading' : ''}${here ? ' pv-is-here' : ''}" data-session="${esc(name)}">
-    <div class="pv-head">
-      ${link}
-      ${info ? `<span class="pv-phase">${esc(info.phase)}</span>` : ''}
-      ${seats}
-      <span class="pv-head-actions">${action}${refreshBtn}${pinBtn}${removeBtn}</span>
+    ${previewRing(info, kind)}
+    <div class="pv-info">
+      <div class="pv-head">${link}${tools}${action}</div>
+      <dl class="pv-kv">
+        <dt>Storyteller</dt><dd class="pv-st" title="${esc(info.storytellers.join(', '))}">${sts}</dd>
+        <dt>Script</dt><dd title="${esc(info.edition)}">${esc(info.edition)}</dd>
+        <dt>Language</dt><dd>${esc(info.language)}</dd>
+      </dl>
+      <div class="pv-players">${players}</div>
+      <div class="pv-foot">
+        <span class="pv-spec">${spec}</span>
+      </div>
     </div>
-    ${body}
   </div>`;
 }
 
 function renderSessions() {
   const list = document.getElementById('preview-list');
   if (!list || !sessionsOpen) return;
-  // Spectators show by default; keep a list the user collapsed closed across re-renders.
-  const closedSpec = new Set([...list.querySelectorAll('.pv-card details:not([open])')].map(d => d.closest('.pv-card').dataset.session));
   const n = sessionsNotice;
   document.getElementById('preview-notice').innerHTML = n
     ? `<span><strong>${esc(n.name)}</strong> ${esc(n.text)}</span>${n.canPin ? '<button type="button" class="link-btn" data-pv-notice="pin">Pin anyway</button>' : ''}<button type="button" class="pv-icon-btn" data-pv-notice="dismiss" aria-label="Dismiss">${PREVIEW_ICONS.close}</button>`
@@ -8517,7 +8669,7 @@ function renderSessions() {
     list.dataset.layout = layout;
     const html = (cs) => cs.map(c => c.html).join('');
     list.innerHTML = previewSessions.length
-      ? html(cards.slice(0, running.length)) + (idle.length ? `<div class="pv-idle">${html(cards.slice(running.length))}</div>` : '')
+      ? html(cards.slice(0, running.length)) + (idle.length ? `<div class="pv-idle">${html(cards.slice(running.length))}<span class="pv-idle-label">pinned · not running</span></div>` : '')
       : '<div class="pv-empty">Add a session to see its phase, script, storyteller, players and spectators without joining it. It stays here while it runs; pin it to keep it after.</div>';
     list.querySelectorAll('.pv-card').forEach((el, i) => { el._html = cards[i]?.html; });
   } else {
@@ -8531,9 +8683,6 @@ function renderSessions() {
       el.replaceWith(fresh);
     });
   }
-  list.querySelectorAll('.pv-card').forEach(card => {
-    if (closedSpec.has(card.dataset.session)) card.querySelector('details')?.removeAttribute('open');
-  });
 }
 
 // Sends the open botc.app tab to the session (the background opens one if there
