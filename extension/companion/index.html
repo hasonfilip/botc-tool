@@ -388,10 +388,16 @@
 				<div id="history-filter" class="seg" role="group" aria-label="Show games"></div>
 				<button id="history-fav-filter" type="button" class="toggle-btn script-lib-fav-filter-btn" aria-label="Only favourites" title="Only favourites">★</button>
 			</div>
-			<label class="shot-check" title="Save games you watch as a spectator, not just ones you play or tell">
-				<input id="history-record-spectated" type="checkbox" />
-				<span>Record spectated games</span>
-			</label>
+			<div class="mh-tools-right">
+				<span id="history-io-status" class="mh-io-status" role="status"></span>
+				<button id="history-import" type="button" class="link-btn link-btn-muted" title="Import games from a CSV — this tool's export or a ClockTracker one">Import</button>
+				<button id="history-export" type="button" class="link-btn link-btn-muted" title="Export games as CSV — pick which ones">Export</button>
+				<input id="history-import-file" type="file" accept=".csv,text/csv" hidden />
+				<label class="shot-check" title="Save games you watch as a spectator, not just ones you play or tell">
+					<input id="history-record-spectated" type="checkbox" />
+					<span>Record spectated games</span>
+				</label>
+			</div>
 		</div>
 		<div id="history-body"></div>
 	</div>

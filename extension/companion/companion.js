@@ -29,6 +29,7 @@ let openPlayerTimelineName = null;
 let cellTokens = {};
 let playerActionMode = null; // null | 'nominate' | 'swap' | 'mark' | 'point' | 'attorney'
 let playerActionPickedSeat = null; // first seat picked during 'swap'/'nominate' mode
+let lastGameEndKey = null; // the game end Nominate was last switched off for
 let hoveredSeat = null; // seat under the cursor, for the nomination hand preview
 let materializedStatus = new Set(); // event keys already turned into a status chip — never recreate, even after edit/delete
 let playerMeta = {}; // { name: { roleId, roleName, roleTeam, roleIconUrl, alignment } }
@@ -320,8 +321,15 @@ function renderState(state) {
     }
   }
 
-  // Nominations are a daytime thing: going into night switches Nominate off.
-  if (state.phase && state.phase % 2 === 1 && playerActionMode === 'nominate') {
+  // Nominations are a daytime thing: going into night switches Nominate off,
+  // and so does the game ending (games usually end by day, so the night
+  // switch never comes). Only on the end itself, so it can still be turned
+  // back on by hand.
+  const gameEnd = matchEntries().end;
+  const gameEndKey = gameEnd ? `${gameEnd.id ?? ''}@${gameEnd.time ?? ''}` : null;
+  const justEnded = gameEndKey !== null && gameEndKey !== lastGameEndKey;
+  lastGameEndKey = gameEndKey;
+  if (((state.phase && state.phase % 2 === 1) || justEnded) && playerActionMode === 'nominate') {
     playerActionMode = null;
     playerActionPickedSeat = null;
     nominationSent = null;
@@ -3801,6 +3809,13 @@ function matchRingHtml(m, { size, radius, seat, inner }) {
   return `<div class="mh-ring" style="width:${size}px;height:${size}px">${seats}<div class="mh-ring-center">${inner}</div></div>`;
 }
 
+// Imported ClockTracker games may have no recorded result (isEvilWin null).
+const matchWinner = (m) => (m.isEvilWin == null ? '' : m.isEvilWin ? 'evil' : 'good');
+const matchWinText = (m) => (m.isEvilWin == null ? 'No result' : `${m.isEvilWin ? 'Evil' : 'Good'} won`);
+
+// Imported ClockTracker games carry a date but no time.
+const fmtDay = (ts) => new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
 const matchViewerTag = (m) => ({ storyteller: 'told', spectator: 'spectated', player: 'played' })[m.viewer] ?? '';
 const matchMe = (m) => (m.me ? m.players.find(p => p.name === m.me) : null);
 
@@ -3810,14 +3825,17 @@ function matchCardHtml(m, fmtDate) {
   const noteLine = (m.note ?? '').trim().split('\n')[0];
   const n = m.players.length;
   const tok = n > 12 ? 22 : 26;
-  const ring = matchRingHtml(m, {
+  // A summary-only import knows just your own seat: no ring of one.
+  const ring = matchRingHtml(m.summaryOnly ? { players: [] } : m, {
     size: 136, radius: 56,
     seat: (p) => matchTokenHtml(p, { cls: tok === 22 ? 'mh-tok-sm' : '' }),
-    inner: `<b>${m.isEvilWin ? 'Evil' : 'Good'}</b><span>won${m.lastPhase ? ` · ${esc(m.lastPhase)}` : ''}</span>`,
+    inner: m.isEvilWin == null
+      ? '<b>—</b><span>no result</span>'
+      : `<b>${m.isEvilWin ? 'Evil' : 'Good'}</b><span>won${m.lastPhase ? ` · ${esc(m.lastPhase)}` : ''}</span>`,
   });
-  const meta = [fmtDate(m.endTs), m.session, m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null]
+  const meta = [m.summaryOnly ? fmtDay(m.endTs) : fmtDate(m.endTs), m.session, m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null]
     .filter(Boolean).map(esc).join('<span class="mh-sep">·</span>');
-  return `<div class="mh-card ${m.isEvilWin ? 'evil' : 'good'}" data-match="${esc(id)}" data-match-open tabindex="0" role="button" aria-label="${esc(m.edition ?? 'Game')} — open">
+  return `<div class="mh-card ${matchWinner(m)}" data-match="${esc(id)}" data-match-open tabindex="0" role="button" aria-label="${esc(m.edition ?? 'Game')} — open">
     <div class="mh-card-top">
       <button type="button" class="mh-fav${m.favourite ? ' active' : ''}" data-match-fav aria-pressed="${!!m.favourite}" aria-label="Favourite" title="Favourite">★</button>
       <span class="mh-viewer mh-viewer-${esc(m.viewer)}">${matchViewerTag(m)}</span>
@@ -3853,12 +3871,16 @@ function matchDetailHtml(m, shots, fmtDate) {
     return `<i class="${esc(p.alignment)}${p.dead ? ' dead' : ''}" style="left:${(38 + 30 * Math.cos(a)).toFixed(1)}px;top:${(38 + 30 * Math.sin(a)).toFixed(1)}px"></i>`;
   }).join('');
   const meta = [
-    fmtDate(m.endTs),
+    m.summaryOnly ? fmtDay(m.endTs) : fmtDate(m.endTs),
     m.session,
     m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null,
+    m.location || m.community ? [m.location, m.community].filter(Boolean).join(', ') : null,
   ].filter(Boolean).map(esc).join('<span class="mh-sep">·</span>');
+  const resultSub = m.summaryOnly
+    ? [m.playerCount != null ? `${m.playerCount} players` : '', m.travelerCount ? `+${m.travelerCount} travellers` : ''].filter(Boolean).join(' ')
+    : `${m.lastPhase ? `ended ${esc(m.lastPhase)} · ` : ''}${alive} of ${n} alive`;
   const rows = m.players.map(p => `<li class="mh-seat-row${p.dead ? ' mh-dead' : ''}">
-    <span class="mh-seat">${p.seat + 1}</span>
+    <span class="mh-seat">${m.summaryOnly ? '' : p.seat + 1}</span>
     ${matchTokenHtml(p)}
     <span class="mh-role ${esc(p.alignment)}">${esc(p.roleName ?? '—')}</span>
     <span class="mh-name">${esc(dn(p.name ?? `Seat ${p.seat + 1}`))}${m.me && p.name === m.me ? '<span class="mh-you">you</span>' : ''}</span>
@@ -3871,18 +3893,19 @@ function matchDetailHtml(m, shots, fmtDate) {
     </div>
     <div class="mh-sheet">
       <div class="mh-banner">
-        <div class="mh-emblem ${m.isEvilWin ? 'evil' : 'good'}" aria-hidden="true">${emblem}</div>
+        <div class="mh-emblem ${matchWinner(m)}" aria-hidden="true">${m.summaryOnly ? '' : emblem}</div>
         <div class="mh-banner-main">
           <h3>${esc(m.edition ?? 'Game')}<button type="button" class="mh-fav${m.favourite ? ' active' : ''}" data-match-fav aria-pressed="${!!m.favourite}" aria-label="Favourite" title="Favourite">★</button></h3>
           <div class="mh-meta">${meta}<span class="mh-viewer mh-viewer-${esc(m.viewer)}">${matchViewerTag(m)}</span></div>
         </div>
         <div class="mh-result">
-          <span class="mh-win ${m.isEvilWin ? 'evil' : 'good'}">${m.isEvilWin ? 'Evil' : 'Good'} won</span>
-          <span class="mh-result-sub">${m.lastPhase ? `ended ${esc(m.lastPhase)} · ` : ''}${alive} of ${n} alive</span>
+          <span class="mh-win ${matchWinner(m)}">${matchWinText(m)}</span>
+          <span class="mh-result-sub">${resultSub}</span>
         </div>
       </div>
       <textarea class="mh-note" data-match-note rows="1" placeholder="Add a note…" aria-label="Note">${esc(m.note ?? '')}</textarea>
       <ol class="mh-seats">${rows}</ol>
+      ${m.summaryOnly ? '<p class="mh-result-sub">Imported from ClockTracker — only your own role was recorded.</p>' : ''}
       ${shots ? `<section class="mh-sec"><h4>Screenshots</h4><div class="mh-shots">${shots}</div></section>` : ''}
     </div>
   </div>`;
@@ -3993,6 +4016,7 @@ function openHistory(focusId = null) {
 
 function closeHistory() {
   historyOpen = false;
+  closeExportPopover();
   historyDetail = null;
   document.getElementById('history-panel').classList.remove('open');
   document.getElementById('history-btn').classList.remove('active');
@@ -4006,6 +4030,7 @@ document.getElementById('history-close').addEventListener('click', closeHistory)
 document.getElementById('history-overlay').addEventListener('click', closeHistory);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !historyOpen || galleryOpen) return;
+  if (_exportPop?.style.display === 'flex') { closeExportPopover(); return; }
   if (closeLightbox()) return;
   if (historyDetail != null) closeHistoryGame();
   else closeHistory();
@@ -4026,6 +4051,267 @@ document.getElementById('history-filter').addEventListener('click', (e) => {
 });
 document.getElementById('history-fav-filter').addEventListener('click', () => {
   historyFavouritesOnly = !historyFavouritesOnly;
+  historyDetail = null;
+  renderHistory();
+});
+
+// ── History import / export ──
+// The file is ClockTracker's bulk-import CSV (clocktracker.app → Add game →
+// Import multiple games; its public/import_template.csv). ClockTracker
+// matches columns by exact header text and ignores any it doesn't know, so
+// one extra column carries this tool's full record as JSON: the same file
+// imports into ClockTracker (a summary row: your role, result, notes) and
+// back into this history losslessly. Rows without that column — a
+// ClockTracker export, or a hand-filled template — come in as summary-only
+// games. botc-tracker.com has no import, so there's nothing to match there.
+const CT_COLUMNS = [
+  'Date', 'Script', 'Storyteller (say "me" if it was you)', 'Online/In Person', 'Location (if in person)',
+  'Community', 'Player count', 'Traveler count', 'Game Result (win/loss)',
+  'Starting Role', 'Starting Related Role', 'Starting Alignment (if not default)',
+  'Ending Role (if different)', 'Ending Related Role', 'Ending Alignment (if not default)', 'Notes',
+];
+const RECORD_COLUMN = 'botc-tool';
+
+const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+// RFC 4180: quoted fields may hold commas, doubled quotes and newlines.
+function parseCsv(text) {
+  text = text.replace(/^﻿/, '');
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); rows.push(row); row = []; field = '';
+    } else field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(f => f.trim()));
+}
+
+const localDay = (ts) => {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+function matchCsvRow(m) {
+  const me = matchMe(m);
+  const told = m.viewer === 'storyteller';
+  const travellers = m.summaryOnly ? (m.travelerCount ?? '') : m.players.filter(p => p.team === 'traveller').length;
+  const seated = m.summaryOnly ? (m.playerCount ?? '') : m.players.length - travellers;
+  // ClockTracker reads a storyteller's win as Good winning, a player's
+  // relative to their (ending) alignment.
+  const winner = matchWinner(m);
+  let result = '';
+  if (winner && told) result = winner === 'good' ? 'win' : 'loss';
+  else if (winner && me?.alignment) result = me.alignment === winner ? 'win' : 'loss';
+  const row = {
+    'Date': m.endTs ? localDay(m.endTs) : '',
+    'Script': m.edition ?? '',
+    'Storyteller (say "me" if it was you)': told ? 'me' : m.storytellers.join(', '),
+    'Online/In Person': m.locationType === 'in person' ? 'In Person' : 'Online',
+    'Location (if in person)': m.location ?? '',
+    'Community': m.community ?? '',
+    'Player count': seated,
+    'Traveler count': travellers,
+    'Game Result (win/loss)': result,
+    // Only the role the game ended with is known (botc.app's end entry).
+    'Starting Role': !told && me ? (me.roleName ?? '') : '',
+    'Starting Alignment (if not default)': !told && me ? (me.alignment ?? '') : '',
+    'Notes': m.note ?? '',
+  };
+  return [...CT_COLUMNS.map(c => row[c] ?? ''), JSON.stringify(m)];
+}
+
+function exportMatches(matches) {
+  if (!matches.length) return 'No games to export.';
+  // No BOM: ClockTracker's parser would read it as part of the first header.
+  const csv = [[...CT_COLUMNS, RECORD_COLUMN], ...matches.map(matchCsvRow)]
+    .map(r => r.map(csvCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `botc-tool games ${localDay(Date.now())}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return `Exported ${matches.length} game${matches.length === 1 ? '' : 's'}.`;
+}
+
+const roleKey = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// A ClockTracker row (template or ClockTracker's own export: IN_PERSON,
+// GOOD, WIN…) as a summary-only record — your role and the result, no seats.
+function matchFromCtRow(get) {
+  const dayStr = get('Date').trim();
+  const ymd = dayStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  let endTs = ymd ? new Date(+ymd[1], +ymd[2] - 1, +ymd[3], 12).getTime() : Date.parse(dayStr);
+  if (!Number.isFinite(endTs)) endTs = Date.now();
+  const stRaw = get('Storyteller (say "me" if it was you)').trim();
+  const told = stRaw.toLowerCase() === 'me';
+  const roleName = (get('Ending Role (if different)') || get('Starting Role')).trim();
+  const alignRaw = (get('Ending Role (if different)') ? get('Ending Alignment (if not default)') : get('Starting Alignment (if not default)')).trim().toLowerCase();
+  const role = roleName ? _roles().find(r => roleKey(r.name) === roleKey(roleName)) : null;
+  const team = role?.team ?? '';
+  const alignment = alignRaw === 'good' || alignRaw === 'evil' ? alignRaw : (ALIGNMENT_BY_TEAM[team] ?? '');
+  const res = get('Game Result (win/loss)').trim().toLowerCase();
+  const won = ['win', 'won', 'yes', 'true'].includes(res) ? true : ['loss', 'lost', 'no', 'false'].includes(res) ? false : null;
+  let isEvilWin = null;
+  if (won != null && told) isEvilWin = !won;
+  else if (won != null && alignment) isEvilWin = (alignment === 'evil') === won;
+  const int = (s) => { const n = parseInt(s, 10); return Number.isNaN(n) ? null : n; };
+  const me = roleName && !told ? 'You' : null;
+  return {
+    endId: null, startTs: null, endTs, isEvilWin,
+    edition: get('Script').trim() || null,
+    session: null,
+    storytellers: told || !stRaw ? [] : stRaw.split(/\s*,\s*/).filter(Boolean),
+    viewer: told ? 'storyteller' : 'player',
+    me,
+    lastPhase: null,
+    players: me ? [{ seat: 0, name: me, roleId: role?.id ?? '', roleName: role?.name ?? roleName, team, alignment, iconUrl: null, dead: false }] : [],
+    events: [],
+    summaryOnly: true,
+    playerCount: int(get('Player count')),
+    travelerCount: int(get('Traveler count')),
+    locationType: get('Online/In Person').trim().toLowerCase().replace('_', ' ') === 'in person' ? 'in person' : 'online',
+    location: get('Location (if in person)').trim(),
+    community: get('Community').trim(),
+    favourite: false,
+    note: get('Notes'),
+  };
+}
+
+// Stable id from the row's content, so importing the same file twice
+// doesn't duplicate its games.
+function hashId(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return `ct-${(h >>> 0).toString(36)}`;
+}
+
+async function importMatches(file) {
+  const rows = parseCsv(await file.text());
+  const header = (rows.shift() ?? []).map(h => h.trim());
+  const col = (name) => header.indexOf(name);
+  const recordCol = col(RECORD_COLUMN);
+  if (recordCol < 0 && col('Date') < 0 && col('Script') < 0) throw new Error('Not a ClockTracker or botc-tool CSV.');
+  let added = 0, existing = 0, bad = 0;
+  for (const r of rows) {
+    let record = null;
+    if (recordCol >= 0 && r[recordCol]?.trim()) {
+      try {
+        const rec = JSON.parse(r[recordCol]);
+        if (rec?.id != null && Array.isArray(rec.players) && Number.isFinite(rec.endTs)) record = { ...rec, events: rec.events ?? [], storytellers: rec.storytellers ?? [] };
+      } catch { /* falls through as bad */ }
+      if (!record) { bad++; continue; }
+    } else {
+      const get = (name) => (col(name) >= 0 ? r[col(name)] ?? '' : '');
+      record = { id: hashId(CT_COLUMNS.map(get).join('\u0001')), ...matchFromCtRow(get) };
+    }
+    const saved = await CompanionDb.updateMatch(record.id, (prev) => (prev ? null : record));
+    if (saved) added++; else existing++;
+  }
+  const parts = [`Imported ${added} game${added === 1 ? '' : 's'}`];
+  if (existing) parts.push(`${existing} already in the history`);
+  if (bad) parts.push(`${bad} unreadable`);
+  return `${parts.join(', ')}.`;
+}
+
+let historyIoTimer = null;
+function historyIoStatus(text, error = false) {
+  const el = document.getElementById('history-io-status');
+  el.textContent = text;
+  el.classList.toggle('error', error);
+  clearTimeout(historyIoTimer);
+  historyIoTimer = setTimeout(() => { el.textContent = ''; }, 6000);
+}
+// Export picks its own games, apart from the panel's filter: who you were,
+// favourites, a date range, a script.
+let _exportPop = null;
+let exportAll = [];
+const exportPicks = { viewers: new Set(['player', 'storyteller', 'spectator']), favOnly: false, from: '', to: '', script: '' };
+
+function exportSelection() {
+  const { viewers, favOnly, from, to, script } = exportPicks;
+  return exportAll.filter(m => viewers.has(m.viewer) && (!favOnly || m.favourite)
+    && (!from || localDay(m.endTs) >= from) && (!to || localDay(m.endTs) <= to)
+    && (!script || (m.edition ?? '') === script));
+}
+
+function updateExportCount() {
+  const n = exportSelection().length;
+  const btn = _exportPop.querySelector('[data-export-go]');
+  btn.textContent = `Export ${n} game${n === 1 ? '' : 's'}`;
+  btn.disabled = !n;
+}
+
+function closeExportPopover() {
+  if (_exportPop) _exportPop.style.display = 'none';
+}
+
+async function openExportPopover(anchorEl) {
+  if (!_exportPop) {
+    _exportPop = document.createElement('div');
+    _exportPop.id = 'export-popover';
+    document.body.appendChild(_exportPop);
+    document.addEventListener('mousedown', (e) => {
+      if (_exportPop.style.display !== 'none' && !_exportPop.contains(e.target) && !e.target.closest('#history-export')) closeExportPopover();
+    });
+    _exportPop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeExportPopover(); } });
+    _exportPop.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.dataset.exportViewer) {
+        if (t.checked) exportPicks.viewers.add(t.dataset.exportViewer);
+        else exportPicks.viewers.delete(t.dataset.exportViewer);
+      } else if (t.matches('[data-export-fav]')) exportPicks.favOnly = t.checked;
+      else if (t.matches('[data-export-from]')) exportPicks.from = t.value;
+      else if (t.matches('[data-export-to]')) exportPicks.to = t.value;
+      else if (t.matches('[data-export-script]')) exportPicks.script = t.value;
+      updateExportCount();
+    });
+    _exportPop.addEventListener('click', (e) => {
+      if (!e.target.closest('[data-export-go]')) return;
+      try { historyIoStatus(exportMatches(exportSelection())); }
+      catch (err) { historyIoStatus(`Export failed: ${err?.message ?? err}`, true); }
+      closeExportPopover();
+    });
+  }
+  try { exportAll = await CompanionDb.listMatches(); }
+  catch (e) { historyIoStatus(`Export failed: ${e?.message ?? e}`, true); return; }
+  const count = (v) => exportAll.filter(m => m.viewer === v).length;
+  const scripts = [...new Set(exportAll.map(m => m.edition ?? '').filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (exportPicks.script && !scripts.includes(exportPicks.script)) exportPicks.script = '';
+  const viewer = (v, label) => `<label class="ex-check"><input type="checkbox" data-export-viewer="${v}"${exportPicks.viewers.has(v) ? ' checked' : ''} /> ${label} <span class="mh-count">${count(v)}</span></label>`;
+  _exportPop.innerHTML = `<div class="sig-pop-title">Export games</div>
+    <div class="ex-row">${viewer('player', 'Played')}${viewer('storyteller', 'Told')}${viewer('spectator', 'Spectated')}</div>
+    <label class="ex-check"><input type="checkbox" data-export-fav${exportPicks.favOnly ? ' checked' : ''} /> Only favourites</label>
+    <div class="ex-row ex-dates"><label>From <input type="date" data-export-from value="${esc(exportPicks.from)}" /></label><label>To <input type="date" data-export-to value="${esc(exportPicks.to)}" /></label></div>
+    <label class="ex-script">Script <select data-export-script><option value="">All scripts</option>${scripts.map(sc => `<option value="${esc(sc)}"${sc === exportPicks.script ? ' selected' : ''}>${esc(sc)}</option>`).join('')}</select></label>
+    <button type="button" class="btn btn-primary" data-export-go></button>
+    <p class="ex-hint">CSV that ClockTracker can import (Add game → Import multiple games); Import here restores the games in full.</p>`;
+  updateExportCount();
+  _exportPop.style.display = 'flex';
+  placePopover(_exportPop, anchorEl, 4);
+}
+
+document.getElementById('history-export').addEventListener('click', (e) => {
+  if (_exportPop?.style.display === 'flex') closeExportPopover();
+  else openExportPopover(e.currentTarget);
+});
+document.getElementById('history-import').addEventListener('click', () => document.getElementById('history-import-file').click());
+document.getElementById('history-import-file').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try { historyIoStatus(await importMatches(file)); }
+  catch (err) { historyIoStatus(`Import failed: ${err?.message ?? err}`, true); }
   historyDetail = null;
   renderHistory();
 });
@@ -8999,7 +9285,10 @@ chrome.runtime.onMessage.addListener((message) => {
     // one can be picked here. Not over another pick mode, and not for Shut up
     // and listen (an empty seat nominating itself).
     const nom = pendingNomination;
-    const isNew = nom && !(prev && prev.nominatorSeat === nom.nominatorSeat && prev.nomineeSeat === nom.nomineeSeat);
+    // Fresh ones only: the background restores the same entry (old ts) after
+    // a store resync, which reads as null → open here but isn't a nomination.
+    const isNew = nom && !(prev && prev.nominatorSeat === nom.nominatorSeat && prev.nomineeSeat === nom.nomineeSeat)
+      && Date.now() - (nom.ts ?? 0) < 5000 && !currentGameInfo().ended;
     const isShutUp = nom && nom.nominatorSeat === nom.nomineeSeat && nom.seatNames?.[nom.nomineeSeat] == null;
     if (isNew && !isShutUp && playerActionMode === null) setPlayerActionMode('nominate');
     renderNominations();

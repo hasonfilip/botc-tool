@@ -19,6 +19,10 @@
   // players: [{ seat, name, roleId, roleName, team, alignment, iconUrl, dead }],
   // events: [{ ts, phase, name, kind }], favourite, note } — kind is
   // Died/Executed/Exiled/Revived; favourite and note are the user's own.
+  // Games imported from a plain ClockTracker CSV (id 'ct-<hash>') are
+  // summaryOnly: players holds at most your own seat, isEvilWin may be null
+  // (no result), and they add playerCount, travelerCount, locationType
+  // ('online' | 'in person'), location, community.
   const MATCHES = 'matches';
   const REMOVED = ['players', 'participations', 'games'];
 

@@ -4138,6 +4138,18 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 #history-panel { width: 1080px; height: fit-content; max-height: calc(100vh - 64px); }
 #history-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 20px 4px; }
 #history-tools .shot-check { padding: 6px 10px; font-size: 12px; }
+.mh-tools-right { display: flex; align-items: center; gap: 12px; }
+.mh-io-status { font-size: 12px; color: var(--muted); }
+.mh-io-status.error { color: var(--evil); }
+#export-popover { display: none; position: absolute; z-index: 1001; flex-direction: column; gap: 10px; width: 290px; padding: 10px 12px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,0.5); font-size: 12px; color: var(--text); }
+#export-popover .sig-pop-title { margin-bottom: 0; }
+.ex-row { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.ex-check { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.ex-check input { margin: 0; accent-color: var(--accent); }
+.ex-dates label, .ex-script { display: flex; align-items: center; gap: 6px; color: var(--text2); }
+.ex-dates input, .ex-script select { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; color-scheme: dark; }
+.ex-script select { flex: 1; min-width: 0; }
+.ex-hint { margin: 0; font-size: 11px; color: var(--muted); }
 .mh-filters { display: flex; align-items: center; gap: 8px; }
 .mh-count { color: var(--muted); font-weight: 400; margin-left: 2px; }
 .btn-seg.toggle-btn-active .mh-count { color: inherit; opacity: 0.7; }
