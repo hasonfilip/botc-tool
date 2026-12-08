@@ -3965,6 +3965,7 @@ async function renderHistory(focusId = null) {
   const detail = historyDetail != null && matches.find(m => String(m.id) === historyDetail);
   if (!detail) historyDetail = null;
   body.classList.toggle('mh-body-detail', !!detail);
+  document.getElementById('history-export-dock').hidden = !exportOpen || !!detail;
   if (detail) {
     const shots = (shotsByGame.get(historyDetail) ?? []).map(sh => {
       const url = sh.thumb ? URL.createObjectURL(sh.thumb) : '';
@@ -3985,6 +3986,10 @@ async function renderHistory(focusId = null) {
   body.innerHTML = matches.length
     ? `<div class="mh-grid">${matches.map(m => matchCardHtml(m, fmtDate)).join('')}</div>`
     : '<p class="gallery-empty">No games match this filter.</p>';
+  exportGames = matches.filter(m => Number.isFinite(m.endTs)).sort((a, b) => a.endTs - b.endTs);
+  if (exportOpen && exportNeedsDefault) { exportNeedsDefault = false; exportPreset('all'); }
+  drawExportDock();
+  markExportCards();
 }
 
 // Back from a game's recap to the cards, keeping the scroll position.
@@ -4016,7 +4021,7 @@ function openHistory(focusId = null) {
 
 function closeHistory() {
   historyOpen = false;
-  closeExportPopover();
+  closeExportDock();
   historyDetail = null;
   document.getElementById('history-panel').classList.remove('open');
   document.getElementById('history-btn').classList.remove('active');
@@ -4030,8 +4035,8 @@ document.getElementById('history-close').addEventListener('click', closeHistory)
 document.getElementById('history-overlay').addEventListener('click', closeHistory);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !historyOpen || galleryOpen) return;
-  if (_exportPop?.style.display === 'flex') { closeExportPopover(); return; }
   if (closeLightbox()) return;
+  if (exportOpen && historyDetail == null) { closeExportDock(); return; }
   if (historyDetail != null) closeHistoryGame();
   else closeHistory();
 });
@@ -4232,78 +4237,199 @@ function historyIoStatus(text, error = false) {
   clearTimeout(historyIoTimer);
   historyIoTimer = setTimeout(() => { el.textContent = ''; }, 6000);
 }
-// Export picks its own games, apart from the panel's filter: who you were,
-// favourites, a date range, a script.
-let _exportPop = null;
-let exportAll = [];
-const exportPicks = { viewers: new Set(['player', 'storyteller', 'spectator']), favOnly: false, from: '', to: '', script: '' };
+// Export dock: a strip under the toolbar with the shown games on a time line
+// (no day grouping, so a session over midnight is one drag). Exports the
+// games the panel's filter shows that lie wholly inside the dragged range.
+const EXPORT_SNAP_MS = 5 * 60000;
+const HOUR_MS = 3600000;
+const DAY_MS = 24 * HOUR_MS;
+// Games further apart than this belong to different sittings.
+const SESSION_GAP_MS = 2 * HOUR_MS;
+let exportOpen = false;
+let exportGames = [];       // the panel's filtered games, oldest first
+let exportRange = null;     // { from, to } ms, both inclusive
+let exportView = null;      // { a, b } ms, the visible stretch of time
+let exportNeedsDefault = false;
 
-function exportSelection() {
-  const { viewers, favOnly, from, to, script } = exportPicks;
-  return exportAll.filter(m => viewers.has(m.viewer) && (!favOnly || m.favourite)
-    && (!from || localDay(m.endTs) >= from) && (!to || localDay(m.endTs) <= to)
-    && (!script || (m.edition ?? '') === script));
+const exSnap = (t) => Math.round(t / EXPORT_SNAP_MS) * EXPORT_SNAP_MS;
+const exStart = (m) => m.startTs ?? m.endTs;
+const exMidnight = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const exTime = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const exDay = (ts) => new Date(ts).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const exSpan = (a, b) => localDay(a) === localDay(b) ? `${exDay(a)}, ${exTime(a)} – ${exTime(b)}` : `${exDay(a)} ${exTime(a)} → ${exDay(b)} ${exTime(b)}`;
+const exportPicked = (m) => !!exportRange && exStart(m) >= exportRange.from && m.endTs <= exportRange.to;
+const exportSelection = () => exportGames.filter(exportPicked);
+
+// The latest run of games with no break over SESSION_GAP_MS.
+function lastSessionRange() {
+  const full = exportGames.filter(m => !m.summaryOnly);
+  if (!full.length) return null;
+  let i = full.length - 1;
+  while (i > 0 && exStart(full[i]) - full[i - 1].endTs <= SESSION_GAP_MS) i--;
+  return { from: exSnap(exStart(full[i]) - EXPORT_SNAP_MS / 2), to: exSnap(full.at(-1).endTs + EXPORT_SNAP_MS / 2) };
 }
 
-function updateExportCount() {
-  const n = exportSelection().length;
-  const btn = _exportPop.querySelector('[data-export-go]');
-  btn.textContent = `Export ${n} game${n === 1 ? '' : 's'}`;
-  btn.disabled = !n;
+// Show a range with some room around it.
+function exportViewAround(r) {
+  if (!r) return { a: Date.now() - DAY_MS, b: Date.now() + HOUR_MS };
+  const pad = Math.max((r.to - r.from) * 0.4, 2 * HOUR_MS);
+  return { a: r.from - pad, b: r.to + pad };
 }
 
-function closeExportPopover() {
-  if (_exportPop) _exportPop.style.display = 'none';
-}
-
-async function openExportPopover(anchorEl) {
-  if (!_exportPop) {
-    _exportPop = document.createElement('div');
-    _exportPop.id = 'export-popover';
-    document.body.appendChild(_exportPop);
-    document.addEventListener('mousedown', (e) => {
-      if (_exportPop.style.display !== 'none' && !_exportPop.contains(e.target) && !e.target.closest('#history-export')) closeExportPopover();
-    });
-    _exportPop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeExportPopover(); } });
-    _exportPop.addEventListener('change', (e) => {
-      const t = e.target;
-      if (t.dataset.exportViewer) {
-        if (t.checked) exportPicks.viewers.add(t.dataset.exportViewer);
-        else exportPicks.viewers.delete(t.dataset.exportViewer);
-      } else if (t.matches('[data-export-fav]')) exportPicks.favOnly = t.checked;
-      else if (t.matches('[data-export-from]')) exportPicks.from = t.value;
-      else if (t.matches('[data-export-to]')) exportPicks.to = t.value;
-      else if (t.matches('[data-export-script]')) exportPicks.script = t.value;
-      updateExportCount();
-    });
-    _exportPop.addEventListener('click', (e) => {
-      if (!e.target.closest('[data-export-go]')) return;
-      try { historyIoStatus(exportMatches(exportSelection())); }
-      catch (err) { historyIoStatus(`Export failed: ${err?.message ?? err}`, true); }
-      closeExportPopover();
-    });
+function exportPreset(p) {
+  const now = Date.now();
+  if (p === 'last') exportRange = lastSessionRange();
+  if (p === 'day') exportRange = { from: exSnap(now - DAY_MS), to: exSnap(now) };
+  if (p === 'all') {
+    const first = Math.min(...exportGames.map(exStart));
+    exportRange = exportGames.length ? { from: Math.floor(first / EXPORT_SNAP_MS) * EXPORT_SNAP_MS, to: Math.ceil(now / EXPORT_SNAP_MS) * EXPORT_SNAP_MS } : null;
   }
-  try { exportAll = await CompanionDb.listMatches(); }
-  catch (e) { historyIoStatus(`Export failed: ${e?.message ?? e}`, true); return; }
-  const count = (v) => exportAll.filter(m => m.viewer === v).length;
-  const scripts = [...new Set(exportAll.map(m => m.edition ?? '').filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  if (exportPicks.script && !scripts.includes(exportPicks.script)) exportPicks.script = '';
-  const viewer = (v, label) => `<label class="ex-check"><input type="checkbox" data-export-viewer="${v}"${exportPicks.viewers.has(v) ? ' checked' : ''} /> ${label} <span class="mh-count">${count(v)}</span></label>`;
-  _exportPop.innerHTML = `<div class="sig-pop-title">Export games</div>
-    <div class="ex-row">${viewer('player', 'Played')}${viewer('storyteller', 'Told')}${viewer('spectator', 'Spectated')}</div>
-    <label class="ex-check"><input type="checkbox" data-export-fav${exportPicks.favOnly ? ' checked' : ''} /> Only favourites</label>
-    <div class="ex-row ex-dates"><label>From <input type="date" data-export-from value="${esc(exportPicks.from)}" /></label><label>To <input type="date" data-export-to value="${esc(exportPicks.to)}" /></label></div>
-    <label class="ex-script">Script <select data-export-script><option value="">All scripts</option>${scripts.map(sc => `<option value="${esc(sc)}"${sc === exportPicks.script ? ' selected' : ''}>${esc(sc)}</option>`).join('')}</select></label>
-    <button type="button" class="btn btn-primary" data-export-go></button>
-    <p class="ex-hint">CSV that ClockTracker can import (Add game → Import multiple games); Import here restores the games in full.</p>`;
-  updateExportCount();
-  _exportPop.style.display = 'flex';
-  placePopover(_exportPop, anchorEl, 4);
+  exportView = exportViewAround(exportRange);
+  drawExportDock();
 }
 
-document.getElementById('history-export').addEventListener('click', (e) => {
-  if (_exportPop?.style.display === 'flex') closeExportPopover();
-  else openExportPopover(e.currentTarget);
+function drawExportDock() {
+  const dock = document.getElementById('history-export-dock');
+  if (!exportOpen) return;
+  const track = dock.querySelector('.ex-track');
+  const w = track.clientWidth;
+  if (!w) return;
+  const { a, b } = exportView;
+  const x = (t) => (t - a) / (b - a) * w;
+  const spanMs = b - a;
+  const step = spanMs <= 10 * HOUR_MS ? HOUR_MS : spanMs <= 2 * DAY_MS ? 3 * HOUR_MS : spanMs <= 6 * DAY_MS ? 12 * HOUR_MS : DAY_MS;
+  // Labels thin out once days get narrow; grid lines stay.
+  const labelEvery = Math.max(1, Math.ceil(64 / (step / spanMs * w)));
+  // Local wall-clock hours, built per day so DST changes don't drift them.
+  const times = [];
+  for (const d = new Date(exMidnight(a)); d.getTime() <= b; d.setDate(d.getDate() + 1)) {
+    for (let h = 0; h < 24; h += Math.min(24, step / HOUR_MS)) times.push(new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime());
+  }
+  let ticks = '', grid = '';
+  for (const t of times) {
+    if (t < a || t > b) continue;
+    const day = new Date(t).getHours() === 0;
+    grid += `<div class="ex-grid${day ? ' day' : ''}" style="left:${x(t).toFixed(1)}px"></div>`;
+    // Thinned by absolute position, so labels don't hop while panning.
+    if (Math.round((t - exMidnight(t)) / step + exMidnight(t) / DAY_MS) % labelEvery === 0) ticks += `<span class="ex-tick${day ? ' day' : ''}" style="left:${x(t).toFixed(1)}px">${day ? exDay(t) : exTime(t)}</span>`;
+  }
+  dock.querySelector('.ex-axis').innerHTML = ticks;
+  const r = exportRange;
+  track.innerHTML = grid + exportGames.filter(m => m.endTs >= a && exStart(m) <= b).map(m =>
+    `<div class="ex-game ${matchWinner(m)}${exportPicked(m) ? '' : ' ex-out'}" style="left:${x(exStart(m)).toFixed(1)}px;width:${Math.max(2, x(m.endTs) - x(exStart(m))).toFixed(1)}px" title="${esc(`${m.edition ?? 'Game'} · ${exTime(m.endTs)}`)}"></div>`).join('')
+    + (r ? `<div class="ex-brush" style="left:${x(r.from).toFixed(1)}px;width:${(x(r.to) - x(r.from)).toFixed(1)}px"><div class="ex-handle l"></div><div class="ex-handle r"></div></div>` : '');
+  dock.querySelector('.ex-labels').innerHTML = r ? `<span style="left:${x(r.from).toFixed(1)}px">${exTime(r.from)}</span><span style="left:${x(r.to).toFixed(1)}px">${exTime(r.to)}</span>` : '';
+  const n = exportSelection().length;
+  dock.querySelector('.ex-summary').innerHTML = r
+    ? `<b>${esc(exSpan(r.from, r.to))}</b><span>${n} game${n === 1 ? '' : 's'}</span>`
+    : '<span>Drag on the strip to pick a time range</span>';
+  const go = dock.querySelector('[data-export-go]');
+  go.textContent = `Export ${n} game${n === 1 ? '' : 's'}`;
+  go.disabled = !n;
+  markExportCards();
+}
+
+// Dims the cards that the range leaves out.
+function markExportCards() {
+  const grid = document.querySelector('#history-body .mh-grid');
+  if (!grid) return;
+  grid.classList.toggle('mh-grid-exporting', exportOpen);
+  const ids = new Set(exportSelection().map(m => String(m.id)));
+  grid.querySelectorAll('[data-match]').forEach(c => c.classList.toggle('mh-out', exportOpen && !ids.has(c.dataset.match)));
+}
+
+function openExportDock() {
+  exportOpen = true;
+  document.getElementById('history-export-dock').hidden = false;
+  document.getElementById('history-export').classList.add('active');
+  // Starts on all games; set once the panel has listed them.
+  exportRange = null;
+  exportNeedsDefault = true;
+  exportView = exportViewAround(null);
+}
+
+function closeExportDock() {
+  exportOpen = false;
+  document.getElementById('history-export-dock').hidden = true;
+  document.getElementById('history-export').classList.remove('active');
+  markExportCards();
+}
+
+{
+  const dock = document.getElementById('history-export-dock');
+  dock.innerHTML = `<div class="ex-top"><div class="ex-summary"></div>
+      <button type="button" class="link-btn link-btn-muted" data-export-preset="last">Last session</button>
+      <button type="button" class="link-btn link-btn-muted" data-export-preset="day">Last 24 h</button>
+      <button type="button" class="link-btn link-btn-muted" data-export-preset="all">All</button>
+      <button type="button" class="btn btn-primary" data-export-go></button></div>
+    <div class="ex-timeline"><div class="ex-axis" title="Drag to move along"></div><div class="ex-track"></div><div class="ex-labels"></div></div>
+    <p class="ex-hint">Drag to select, drag the edges to adjust · scroll to zoom, drag the dates to move · games wholly inside go into a ClockTracker CSV</p>`;
+  const track = dock.querySelector('.ex-track');
+  const axis = dock.querySelector('.ex-axis');
+  const timeAt = (clientX) => { const rc = track.getBoundingClientRect(); return exportView.a + (clientX - rc.left) / rc.width * (exportView.b - exportView.a); };
+  let drag = null;
+  track.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    track.setPointerCapture(e.pointerId);
+    const t = timeAt(e.clientX);
+    if (e.target.closest('.ex-handle.l')) drag = { mode: 'l' };
+    else if (e.target.closest('.ex-handle.r')) drag = { mode: 'r' };
+    else if (e.target.closest('.ex-brush')) drag = { mode: 'move', grab: t, orig: { ...exportRange } };
+    else { const s = exSnap(t); drag = { mode: 'new', anchor: s }; exportRange = { from: s, to: s }; }
+    drawExportDock();
+  });
+  track.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const t = timeAt(e.clientX), s = exSnap(t), r = exportRange;
+    if (drag.mode === 'new') exportRange = { from: Math.min(drag.anchor, s), to: Math.max(drag.anchor, s) };
+    else if (drag.mode === 'l') exportRange = { from: Math.min(s, r.to), to: r.to };
+    else if (drag.mode === 'r') exportRange = { from: r.from, to: Math.max(s, r.from) };
+    else { const d = exSnap(t - drag.grab); exportRange = { from: drag.orig.from + d, to: drag.orig.to + d }; }
+    drawExportDock();
+  });
+  const endDrag = () => {
+    if (drag && exportRange && exportRange.to - exportRange.from < EXPORT_SNAP_MS) exportRange = null;
+    drag = null;
+    drawExportDock();
+  };
+  track.addEventListener('pointerup', endDrag);
+  track.addEventListener('pointercancel', endDrag);
+  let pan = null;
+  axis.addEventListener('pointerdown', (e) => { axis.setPointerCapture(e.pointerId); pan = { x: e.clientX, v: { ...exportView } }; });
+  axis.addEventListener('pointermove', (e) => {
+    if (!pan) return;
+    const d = (e.clientX - pan.x) / track.clientWidth * (pan.v.b - pan.v.a);
+    exportView = { a: pan.v.a - d, b: pan.v.b - d };
+    drawExportDock();
+  });
+  axis.addEventListener('pointerup', () => { pan = null; });
+  dock.querySelector('.ex-timeline').addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const w = track.clientWidth, v = exportView;
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      const d = (e.deltaX || e.deltaY) / w * (v.b - v.a);
+      exportView = { a: v.a + d, b: v.b + d };
+    } else {
+      const k = Math.min(1, Math.max(0, (e.clientX - track.getBoundingClientRect().left) / w));
+      const c = v.a + k * (v.b - v.a);
+      const spanMs = Math.min(400 * DAY_MS, Math.max(2 * HOUR_MS, (v.b - v.a) * (e.deltaY > 0 ? 1.2 : 1 / 1.2)));
+      exportView = { a: c - k * spanMs, b: c + (1 - k) * spanMs };
+    }
+    drawExportDock();
+  }, { passive: false });
+  dock.addEventListener('click', (e) => {
+    const p = e.target.closest('[data-export-preset]');
+    if (p) { exportPreset(p.dataset.exportPreset); return; }
+    if (!e.target.closest('[data-export-go]')) return;
+    try { historyIoStatus(exportMatches(exportSelection())); }
+    catch (err) { historyIoStatus(`Export failed: ${err?.message ?? err}`, true); }
+  });
+  new ResizeObserver(() => drawExportDock()).observe(track);
+}
+
+document.getElementById('history-export').addEventListener('click', () => {
+  if (exportOpen) closeExportDock();
+  else { historyDetail = null; openExportDock(); renderHistory(); }
 });
 document.getElementById('history-import').addEventListener('click', () => document.getElementById('history-import-file').click());
 document.getElementById('history-import-file').addEventListener('change', async (e) => {
@@ -7396,8 +7522,14 @@ function stepUsedAbility(c) {
 }
 
 function answerTemplate(c) {
-  return c.action.tell ?? (c.spec?.inputs ?? []).map((_, i) => fieldUse(c.action, i) === 'tell' ? `i${i}` : null).filter(Boolean);
+  const tpl = c.action.tell ?? (c.spec?.inputs ?? []).map((_, i) => fieldUse(c.action, i) === 'tell' ? `i${i}` : null).filter(Boolean);
+  // A lone Minion only learns the Demon: no "These are your minions".
+  if (tpl.includes('otherMinions') && !otherMinionsOf(c).length) return tpl.filter(x => x !== 'minions' && x !== 'otherMinions');
+  return tpl;
 }
+
+// The Minions a Minion Info recipient is shown (the Marionette isn't).
+const otherMinionsOf = (c) => playersOfTeam('minion').filter(p => trueRoleOf(p) !== 'marionette' && p.seat !== c.player?.seat);
 
 // A token as the input value it stands for.
 function tokenToInputValue(t) {
@@ -7647,7 +7779,7 @@ function resolveTemplate(tpl, c) {
     // isn't shown to the other Minions (only the Demon knows them).
     else if (item === 'demonPlayers') tokens.push(...[...playersOfTeam('demon'), ...(c.bundledId === 'minioninfo' ? magicians() : [])].map(playerToken));
     else if (item === 'minionPlayers') tokens.push(...[...playersOfTeam('minion'), ...(c.bundledId === 'demoninfo' ? magicians() : [])].map(playerToken));
-    else if (item === 'otherMinions') tokens.push(...playersOfTeam('minion').filter(p => trueRoleOf(p) !== 'marionette' && p.seat !== c.player.seat).map(playerToken));
+    else if (item === 'otherMinions') tokens.push(...otherMinionsOf(c).map(playerToken));
     else if (item === 'bluffRoles') tokens.push(...(currentState?.bluffs ?? []).map(scriptRoleId).filter(Boolean).map(id => ({ id: 'role', data: id })));
     else if (item.startsWith('inPlay:')) {
       const ids = [...new Set(playersOfTeam(item.slice(7)).map(p => roleTokenOf(p)?.data).filter(Boolean))];

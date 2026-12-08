@@ -391,7 +391,7 @@
 			<div class="mh-tools-right">
 				<span id="history-io-status" class="mh-io-status" role="status"></span>
 				<button id="history-import" type="button" class="link-btn link-btn-muted" title="Import games from a CSV — this tool's export or a ClockTracker one">Import</button>
-				<button id="history-export" type="button" class="link-btn link-btn-muted" title="Export games as CSV — pick which ones">Export</button>
+				<button id="history-export" type="button" class="link-btn link-btn-muted" title="Export games as CSV — pick a time range">Export</button>
 				<input id="history-import-file" type="file" accept=".csv,text/csv" hidden />
 				<label class="shot-check" title="Save games you watch as a spectator, not just ones you play or tell">
 					<input id="history-record-spectated" type="checkbox" />
@@ -399,6 +399,7 @@
 				</label>
 			</div>
 		</div>
+		<div id="history-export-dock" hidden></div>
 		<div id="history-body"></div>
 	</div>
 	<div id="history-overlay" class="side-panel-overlay modal-overlay"></div>
