@@ -3391,6 +3391,27 @@ async function makeThumb(blob, width = 360) {
   return new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.8));
 }
 
+// Re-centres a capture on the circle (see circleBox in background.js): the
+// largest frame centred on it that fits the window, so a grimoire offset to
+// one side doesn't leave the picture lopsided. Never cuts into the circle.
+async function cropToCircle(blob, box) {
+  if (!box) return blob;
+  const bmp = await createImageBitmap(blob);
+  const k = bmp.width / box.vw;
+  const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+  const halfW = Math.max(Math.min(cx, box.vw - cx), (box.right - box.left) / 2);
+  const halfH = Math.max(Math.min(cy, box.vh - cy), (box.bottom - box.top) / 2);
+  const x0 = Math.max(0, (cx - halfW) * k), y0 = Math.max(0, (cy - halfH) * k);
+  const x1 = Math.min(bmp.width, (cx + halfW) * k), y1 = Math.min(bmp.height, (cy + halfH) * k);
+  if (x1 - x0 < 50 || y1 - y0 < 50) { bmp.close?.(); return blob; }
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(x1 - x0);
+  canvas.height = Math.round(y1 - y0);
+  canvas.getContext('2d').drawImage(bmp, x0, y0, x1 - x0, y1 - y0, 0, 0, canvas.width, canvas.height);
+  bmp.close?.();
+  return new Promise(r => canvas.toBlob(b => r(b ?? blob), 'image/png'));
+}
+
 async function takeScreenshot() {
   // captureVisibleTab needs <all_urls> (botc.app host access isn't enough);
   // it's optional so the extension only holds it once the user agrees. The
@@ -3401,7 +3422,7 @@ async function takeScreenshot() {
   const res = await new Promise(r => sendBg({ type: 'TAKE_SCREENSHOT', hideCameras: shotHideCameras }, r));
   if (!res?.dataUrl) { alert(`Screenshot failed: ${res?.error ?? 'no response from the extension (reload it?)'}`); return false; }
   try {
-    const image = await (await fetch(res.dataUrl)).blob();
+    const image = await cropToCircle(await (await fetch(res.dataUrl)).blob(), res.box);
     const st = currentState ?? {};
     await CompanionDb.addScreenshot({
       id: crypto.randomUUID(),
@@ -3819,7 +3840,8 @@ const fmtDay = (ts) => new Date(ts).toLocaleDateString(undefined, { day: 'numeri
 const matchViewerTag = (m) => ({ storyteller: 'told', spectator: 'spectated', player: 'played' })[m.viewer] ?? '';
 const matchMe = (m) => (m.me ? m.players.find(p => p.name === m.me) : null);
 
-function matchCardHtml(m, fmtDate) {
+// `shots`: { count, url } — the last screenshot shows faintly behind the ring.
+function matchCardHtml(m, fmtDate, shots = null) {
   const id = String(m.id);
   const me = matchMe(m);
   const noteLine = (m.note ?? '').trim().split('\n')[0];
@@ -3836,7 +3858,8 @@ function matchCardHtml(m, fmtDate) {
   const meta = [m.summaryOnly ? fmtDay(m.endTs) : fmtDate(m.endTs), m.session, m.storytellers.length ? `ST ${m.storytellers.map(dn).join(', ')}` : null]
     .filter(Boolean).map(esc).join('<span class="mh-sep">·</span>');
   return `<div class="mh-card ${matchWinner(m)}" data-match="${esc(id)}" data-match-open tabindex="0" role="button" aria-label="${esc(m.edition ?? 'Game')} — open">
-    <div class="mh-card-top">
+    <div class="mh-card-top${shots?.url ? ' mh-has-shot' : ''}"${shots?.url ? ` style="--shot:url('${esc(shots.url)}')"` : ''}>
+      ${shots?.count ? `<span class="mh-shot-count" title="${shots.count} screenshot${shots.count === 1 ? '' : 's'}"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>${shots.count}</span>` : ''}
       <button type="button" class="mh-fav${m.favourite ? ' active' : ''}" data-match-fav aria-pressed="${!!m.favourite}" aria-label="Favourite" title="Favourite">★</button>
       <span class="mh-viewer mh-viewer-${esc(m.viewer)}">${matchViewerTag(m)}</span>
       ${ring}
@@ -3923,6 +3946,16 @@ let historyUrls = [];
 let historyDetail = null;
 
 // focusId: a game to open (the gallery's "View in history").
+let historyFavCount = 0;
+function renderFavFilter(count) {
+  historyFavCount = count;
+  const btn = document.getElementById('history-fav-filter');
+  btn.classList.toggle('active', historyFavouritesOnly);
+  btn.setAttribute('aria-pressed', String(historyFavouritesOnly));
+  btn.disabled = !count && !historyFavouritesOnly;
+  btn.innerHTML = `★ Favourites <span class="mh-count">${count}</span>`;
+}
+
 async function renderHistory(focusId = null) {
   const body = document.getElementById('history-body');
   // Rebuilding would throw away a note mid-typing; catch up on blur instead.
@@ -3954,9 +3987,7 @@ async function renderHistory(focusId = null) {
     `<button class="btn btn-seg${historyFilter === id ? ' toggle-btn-active' : ''}" data-history-filter="${id}"${counts[id] ? '' : ' disabled'}>${label} <span class="mh-count">${counts[id]}</span></button>`).join('');
   historyMatchIds = new Map(matches.map(m => [String(m.id), m.id]));
   const favCount = matches.filter(m => m.favourite).length;
-  const favBtn = document.getElementById('history-fav-filter');
-  favBtn.classList.toggle('toggle-btn-active', historyFavouritesOnly);
-  favBtn.title = `Only favourites (${favCount})`;
+  renderFavFilter(favCount);
   historyUrls.forEach(u => URL.revokeObjectURL(u));
   historyUrls = [];
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -3983,8 +4014,15 @@ async function renderHistory(focusId = null) {
     return;
   }
   matches = matches.filter(m => (historyFilter === 'all' || m.viewer === historyFilter) && (!historyFavouritesOnly || m.favourite));
+  const cardShots = (shots) => {
+    if (!shots?.length) return null;
+    const last = shots.at(-1);
+    const url = last.thumb ? URL.createObjectURL(last.thumb) : '';
+    if (url) historyUrls.push(url);
+    return { count: shots.length, url };
+  };
   body.innerHTML = matches.length
-    ? `<div class="mh-grid">${matches.map(m => matchCardHtml(m, fmtDate)).join('')}</div>`
+    ? `<div class="mh-grid">${matches.map(m => matchCardHtml(m, fmtDate, cardShots(shotsByGame.get(String(m.id))))).join('')}</div>`
     : '<p class="gallery-empty">No games match this filter.</p>';
   exportGames = matches.filter(m => Number.isFinite(m.endTs)).sort((a, b) => a.endTs - b.endTs);
   if (exportOpen && exportNeedsDefault) { exportNeedsDefault = false; exportPreset('all'); }
@@ -4341,7 +4379,7 @@ function markExportCards() {
 function openExportDock() {
   exportOpen = true;
   document.getElementById('history-export-dock').hidden = false;
-  document.getElementById('history-export').classList.add('active');
+  { const b = document.getElementById('history-export'); b.classList.add('toggle-btn-active'); b.setAttribute('aria-pressed', 'true'); }
   // Starts on all games; set once the panel has listed them.
   exportRange = null;
   exportNeedsDefault = true;
@@ -4351,7 +4389,7 @@ function openExportDock() {
 function closeExportDock() {
   exportOpen = false;
   document.getElementById('history-export-dock').hidden = true;
-  document.getElementById('history-export').classList.remove('active');
+  { const b = document.getElementById('history-export'); b.classList.remove('toggle-btn-active'); b.setAttribute('aria-pressed', 'false'); }
   markExportCards();
 }
 
@@ -4490,6 +4528,7 @@ document.getElementById('history-body').addEventListener('click', async (e) => {
     try { on = !!(await CompanionDb.updateMatch(id, (prev) => (prev ? { ...prev, favourite: !prev.favourite } : null)))?.favourite; }
     catch { return; }
     if (historyFavouritesOnly && !on) { renderHistory(); return; }
+    if (on !== fav.classList.contains('active')) renderFavFilter(historyFavCount + (on ? 1 : -1));
     fav.classList.toggle('active', on);
     fav.setAttribute('aria-pressed', String(on));
     return;

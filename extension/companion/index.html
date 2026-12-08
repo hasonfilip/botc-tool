@@ -384,14 +384,15 @@
 			<button id="history-close" class="side-panel-close">✕</button>
 		</div>
 		<div id="history-tools">
-			<div class="mh-filters">
-				<div id="history-filter" class="seg" role="group" aria-label="Show games"></div>
-				<button id="history-fav-filter" type="button" class="toggle-btn script-lib-fav-filter-btn" aria-label="Only favourites" title="Only favourites">★</button>
+			<div class="mh-filters seg">
+				<div id="history-filter" role="group" aria-label="Show games"></div>
+				<span class="mh-filter-sep" aria-hidden="true"></span>
+				<button id="history-fav-filter" type="button" class="btn btn-seg mh-fav-filter" aria-pressed="false" title="Only favourites"></button>
 			</div>
 			<div class="mh-tools-right">
 				<span id="history-io-status" class="mh-io-status" role="status"></span>
-				<button id="history-import" type="button" class="link-btn link-btn-muted" title="Import games from a CSV — this tool's export or a ClockTracker one">Import</button>
-				<button id="history-export" type="button" class="link-btn link-btn-muted" title="Export games as CSV — pick a time range">Export</button>
+				<button id="history-import" type="button" class="toggle-btn mh-io-btn" title="Import games from a CSV — this tool's export or a ClockTracker one"><svg class="btn-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M2 15h10"/><path d="m9 18 3-3-3-3"/></svg> Import</button>
+				<button id="history-export" type="button" class="toggle-btn mh-io-btn" aria-pressed="false" title="Export games as CSV — pick a time range"><svg class="btn-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M12 15H2"/><path d="m5 12-3 3 3 3"/></svg> Export</button>
 				<input id="history-import-file" type="file" accept=".csv,text/csv" hidden />
 				<label class="shot-check" title="Save games you watch as a spectator, not just ones you play or tell">
 					<input id="history-record-spectated" type="checkbox" />

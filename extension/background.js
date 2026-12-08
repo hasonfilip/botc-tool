@@ -169,6 +169,21 @@ const SCREENSHOT_CSS = `
 
 const nextFrames = (ms) => new Promise(r => setTimeout(r, ms));
 
+// Runs in the page. The bounding box (CSS px) of what each seat draws — token,
+// avatar card or camera feed, nameplate — plus the end-of-game banner, and the
+// viewport, so the capture can be cropped to the circle wherever the grimoire
+// offset put it. Each seat is an li "arm" from the centre; the arms themselves
+// are skipped, being much larger than what they show.
+function circleBox() {
+  const rects = [...document.querySelectorAll(
+    '#center .circle > li > .player, #center .circle > li > .player-avatar, #center .circle > li .nameplate, #center > h1')]
+    .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
+  if (!rects.length) return null;
+  const left = Math.min(...rects.map(r => r.left)), top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right)), bottom = Math.max(...rects.map(r => r.bottom));
+  return { left, top, right, bottom, vw: innerWidth, vh: innerHeight };
+}
+
 // Runs in the page's MAIN world. Mirrors App Settings → Chat: "Show Camera
 // Feeds" is !chat.video.isDeafened and "Hide Your Own Camera" is isHidden; the
 // mutations only toggle, so each is committed only when the value differs.
@@ -203,7 +218,8 @@ async function takeScreenshot({ hideCameras = true } = {}) {
   try {
     if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
     await nextFrames(400);   // let the feeds drop and the freshly shown tab paint
-    return await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    const [{ result: box } = {}] = await chrome.scripting.executeScript({ target, func: circleBox }).catch(() => []);
+    return { dataUrl: await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }), box: box ?? null };
   } finally {
     await chrome.scripting.removeCSS({ target, css: SCREENSHOT_CSS }).catch(() => {});
     if (prevVideo) {
@@ -878,7 +894,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'TAKE_SCREENSHOT') {
     takeScreenshot({ hideCameras: message.hideCameras !== false })
-      .then(dataUrl => sendResponse({ dataUrl }))
+      .then(({ dataUrl, box }) => sendResponse({ dataUrl, box }))
       .catch(e => sendResponse({ error: String(e?.message ?? e) }));
     return true;
   }
