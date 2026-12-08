@@ -341,7 +341,7 @@ function renderState(state) {
   phaseBadge.textContent = phase;
   phaseBadge.className = 'badge ' + (isNight ? 'night' : 'day');
 
-  document.getElementById('session-id').textContent = state.session ?? '';
+  document.getElementById('session-id').textContent = liveSession() ?? '';
 
   const stNames = state.storytellerNames ?? [];
   const stEl = document.getElementById('header-storytellers');
@@ -5662,9 +5662,25 @@ let lastConnTs = Date.now(); // when it arrived (page load until the first one)
 let bridgeCheck = null;      // last CHECK_CONNECTION result
 
 function applyConn(data) {
+  const sessionChanged = (conn?.sessionId ?? '') !== (data?.sessionId ?? '');
   conn = data;
   lastConnTs = Date.now();
   renderConnStatus();
+  if (sessionChanged) {
+    const el = document.getElementById('session-id');
+    if (el) el.textContent = liveSession() ?? '';
+    renderSessions();
+  }
+}
+
+// The session this tab is actually in. botc.app keeps the last session in
+// localStorage after leaving (state.session), so that alone still names it;
+// the live store's sessionId is what empties out on leave. Without a conn
+// report yet (or no extension behind the page) the stored name is all there is.
+function liveSession() {
+  const stored = currentState?.session ?? null;
+  if (!conn) return stored;
+  return conn.attached && conn.sessionId ? (stored || conn.sessionId) : null;
 }
 
 function connStatus() {
@@ -8893,7 +8909,7 @@ function renderPreviewCard(entry) {
   const { name, pinned } = entry;
   const r = previewResults.get(name) || { loading: true };
   const info = r.info;
-  const here = currentState?.session === name;
+  const here = liveSession() === name;
   const inactive = !info && !r.error && !!r.at;
   const link = `<a class="pv-name" href="https://botc.app/join/${esc(encodeURIComponent(name))}" target="_blank" rel="noopener" title="${esc(name)} — open in botc.app">${esc(name)}</a>`;
   const pinBtn = `<button type="button" class="pv-icon-btn pv-pin${pinned ? ' on' : ''}" data-pv-action="pin" aria-pressed="${pinned}" title="${pinned ? 'Pinned: stays here while it isn’t running. Click to unpin' : 'Pin: keep it here while it isn’t running'}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(name)}">${PREVIEW_ICONS.pin}</button>`;
@@ -8998,7 +9014,7 @@ function renderSessions() {
 // Sends the open botc.app tab to the session (the background opens one if there
 // is none). That tab leaves whatever game it's in, so ask first if it's in one.
 function joinPreviewSession(name) {
-  const current = currentState?.session;
+  const current = liveSession();
   if (current && current !== name && !confirm(`Leave "${current}" and join "${name}"?`)) return;
   if (!chrome.runtime.id) { // opened as a plain page, no extension behind it
     window.open(`https://botc.app/join/${encodeURIComponent(name)}`, '_blank', 'noopener');
