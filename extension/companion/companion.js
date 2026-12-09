@@ -5827,22 +5827,26 @@ let lastConnTs = Date.now(); // when it arrived (page load until the first one)
 let bridgeCheck = null;      // last CHECK_CONNECTION result
 
 function applyConn(data) {
-  const sessionChanged = (conn?.sessionId ?? '') !== (data?.sessionId ?? '');
+  const before = liveSession();
   conn = data;
   lastConnTs = Date.now();
   renderConnStatus();
-  if (sessionChanged) {
-    const el = document.getElementById('session-id');
-    if (el) el.textContent = liveSession() ?? '';
-    renderSessions();
-  }
+  if (liveSession() !== before) renderLiveSession();
+}
+
+function renderLiveSession() {
+  const el = document.getElementById('session-id');
+  if (el) el.textContent = liveSession() ?? '';
+  renderSessions();
 }
 
 // The session this tab is actually in. botc.app keeps the last session in
 // localStorage after leaving (state.session), so that alone still names it;
 // the live store's sessionId is what empties out on leave. Without a conn
 // report yet (or no extension behind the page) the stored name is all there is.
+// With no botc.app tab open at all, nobody is in any session.
 function liveSession() {
+  if (bridgeCheck === 'no-tab') return null;
   const stored = currentState?.session ?? null;
   if (!conn) return stored;
   return conn.attached && conn.sessionId ? (stored || conn.sessionId) : null;
@@ -5882,8 +5886,10 @@ function checkConnection() {
     // Coming back from no tab / asleep: give the bridge a fresh window to
     // answer rather than judging it by a CONN from before the gap.
     if (isUp && !wasUp) { conn = null; lastConnTs = Date.now(); }
+    const before = liveSession();
     bridgeCheck = result;
     renderConnStatus();
+    if (liveSession() !== before) renderLiveSession();
   });
 }
 
