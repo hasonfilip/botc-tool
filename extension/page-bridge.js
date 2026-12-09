@@ -150,12 +150,13 @@
   // locked = offset + 2, using the vote it holds at that tick, and it accepts
   // our `vote` frames until then. So we act at locked = offset + 1 (the hand is
   // pointing at us) and have one tick for the frame to get there.
-  // Flips iff min ≤ counted ≤ max (null = no bound); otherwise the hand stays.
+  // Flips iff the conditions hold: counted < fewer and/or counted > more
+  // (null = no condition; none set = always flip). Otherwise the hand stays.
   // The player is free to move their hand while armed: the flip acts on
   // whatever it shows when the clock hand reaches them.
   // status: armed → done | missed. Only for the nomination it was made in;
   // lives only in this page.
-  let votePlan = null; // { min, max, nomKey, status, flipped, value, counted }
+  let votePlan = null; // { fewer, more, join, nomKey, status, flipped, value, counted }
   const nomKeyOf = (v) => (Array.isArray(v?.nomination) ? v.nomination.join('>') : null);
 
   // Our seat, how far after the nominee it is, and the votes locked before it
@@ -195,12 +196,17 @@
     if (!me || typeof v.locked !== 'number') return;
     if (v.locked > me.offset + 1) { votePlan.status = 'missed'; return; }
     if (v.locked !== me.offset + 1) return;
-    const { min, max } = votePlan;
-    const inRange = (min == null || me.counted >= min) && (max == null || me.counted <= max);
+    const inRange = planHolds(votePlan, me.counted);
     // A spent ghost vote can't be raised, so a down hand stays down.
     const value = inRange ? (me.hand ? 0 : me.voteless ? 0 : 1) : me.hand;
     Object.assign(votePlan, { status: 'done', flipped: value !== me.hand, inRange, value, counted: me.counted });
     if (me.hand !== value) store.commit('vote/castVote', { index: me.seat, value });
+  };
+
+  const planHolds = ({ fewer, more, join }, n) => {
+    const set = [fewer != null && n < fewer, more != null && n > more].filter((_, i) => [fewer, more][i] != null);
+    if (!set.length) return true;
+    return join === 'or' ? set.some(Boolean) : set.every(Boolean);
   };
 
   const setVotePlan = (plan) => {
@@ -208,7 +214,7 @@
     const v = store?.state?.vote;
     const bound = (x) => (x === '' || x == null || !Number.isFinite(Number(x)) ? null : Math.max(0, Math.floor(Number(x))));
     votePlan = plan && nomKeyOf(v)
-      ? { min: bound(plan.min), max: bound(plan.max), nomKey: nomKeyOf(v), status: 'armed', flipped: null, inRange: null, value: null, counted: null }
+      ? { fewer: bound(plan.fewer), more: bound(plan.more), join: plan.join === 'or' ? 'or' : 'and', nomKey: nomKeyOf(v), status: 'armed', flipped: null, inRange: null, value: null, counted: null }
       : null;
     if (store) checkVotePlan(store);
     postClock();
@@ -225,7 +231,7 @@
       // Seats still to be counted before ours (0 = the hand is on us).
       seatsBefore: me && typeof store.state.vote.locked === 'number' ? Math.max(0, me.offset + 1 - Math.max(0, store.state.vote.locked)) : null,
       hand: me?.hand ?? 0,
-      plan: plan && { min: plan.min, max: plan.max, status: plan.status, flipped: plan.flipped, inRange: plan.inRange, value: plan.value, counted: plan.counted },
+      plan: plan && { fewer: plan.fewer, more: plan.more, join: plan.join, status: plan.status, flipped: plan.flipped, inRange: plan.inRange, value: plan.value, counted: plan.counted },
     };
   };
 

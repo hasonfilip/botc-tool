@@ -56,14 +56,33 @@
 	</div>
 
 	<main>
-		<div id="vote-plan" hidden>
-			<span class="vt-label" title="Flip your hand at the last moment: when the clock hand points at you, just before your vote locks, up becomes down and down becomes up. You can keep moving your hand in botc.app until then.">Your vote</span>
-			<div class="seg" role="group" aria-label="Vote plan">
-				<button class="btn btn-seg" data-vp-mode="">Off</button>
-				<button class="btn btn-seg" data-vp-mode="flip" title="Flip your hand at the last moment: up → down, down → up">Flip</button>
+		<div id="vote-plan" class="vp" hidden>
+			<button id="vp-tile" class="vp-tile" type="button">
+				<svg class="vp-icon-flip" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><mask id="vp-knock"><rect width="24" height="24" fill="#fff"/><circle cx="17.5" cy="17.5" r="6.2" fill="#000"/></mask><g mask="url(#vp-knock)"><path transform="scale(.86)" stroke-width="2.03" d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></g><path d="M20.6 15.4a3.4 3.4 0 1 0 .3 3.4"/><path d="M21 12.4v3h-3"/></svg>
+				<svg class="vp-icon-hand" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+				<span id="vp-tile-label">Flip</span>
+			</button>
+			<div class="vp-body">
+				<div class="vp-head"><span id="vp-title" class="vp-title"></span><span id="vp-cap" class="vp-cap"></span></div>
+				<div id="vp-conds" class="vp-conds">
+					<span class="vp-if">if</span>
+					<span class="vp-brace">
+						<svg class="vp-wires" width="40" height="56" viewBox="0 0 40 56" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path class="vp-wires-gate" d="M40 13H32Q29 13 29 16V24.7H28M40 43H32Q29 43 29 40V31.3H28M8 28H0"/>
+							<path class="vp-wires-merge" d="M40 13H32Q29 13 29 16V40Q29 43 32 43H40M29 28H0"/>
+						</svg>
+						<button id="vp-join" class="vp-gate" type="button">
+							<svg class="vp-gate-and" width="22" height="17" viewBox="0 0 20 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.5h4.5a6 6 0 0 1 0 12H4z"/><path d="M0.8 4.5H4M0.8 10.5H4M14.5 7.5h4.7" stroke-linecap="round"/></svg>
+							<svg class="vp-gate-or" width="22" height="17" viewBox="0 0 20 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 1.5Q6.8 7.5 2.5 13.5Q11 13.5 16.5 7.5Q11 1.5 2.5 1.5z"/><path d="M0.8 4.5h3.3M0.8 10.5h3.3M16.5 7.5h2.7" stroke-linecap="round"/></svg>
+						</button>
+					</span>
+					<div class="vp-rows">
+						<div class="vp-row" data-cond="more"><label for="vp-more" class="vp-lbl">more than</label><input id="vp-more" class="vp-num" inputmode="numeric" maxlength="2" autocomplete="off" /><button class="vp-x" type="button" data-clear="more" title="Remove this condition" aria-label="Remove more-than condition">×</button></div>
+						<div class="vp-row" data-cond="fewer"><label for="vp-fewer" class="vp-lbl">fewer than</label><input id="vp-fewer" class="vp-num" inputmode="numeric" maxlength="2" autocomplete="off" /><button class="vp-x" type="button" data-clear="fewer" title="Remove this condition" aria-label="Remove fewer-than condition">×</button></div>
+						<button id="vp-swap" class="vp-swap" type="button" title="Swap the two numbers" aria-label="Swap the two numbers"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8 4-4 4 4M7 4v16M21 16l-4 4-4-4M17 20V4"/></svg></button>
+					</div>
+				</div>
 			</div>
-			<span id="vp-range" hidden>only if counted before me is at least <input id="vp-min" class="vp-num" type="number" min="0" placeholder="any" aria-label="At least this many votes counted before me" /> and at most <input id="vp-max" class="vp-num" type="number" min="0" placeholder="any" aria-label="At most this many votes counted before me" /></span>
-			<span id="vp-status" class="vt-note"></span>
 		</div>
 		<section id="notes-section">
 			<h2><span class="chevron">▾</span> Notes <button id="add-note-row" class="toggle-btn" title="Add a row for a role whose player you don't know yet, or under a label of your own">+ role notes</button> <button id="toggle-merge" class="toggle-btn" title="One column per round (Night N + Day N) instead of one per phase">merge day/night</button> <button id="toggle-status-hl" class="toggle-btn" title="Highlight cells where someone died, was executed, survived an execution or was revived">highlight deaths</button> <button id="clear-notes" class="toggle-btn">clear</button></h2>

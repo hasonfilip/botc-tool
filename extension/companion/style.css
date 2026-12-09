@@ -4010,33 +4010,90 @@ tr:hover .pin-hl-btn, .pin-hl-btn:focus-visible { opacity: 0.55; }
 .nstep-is-droisoned .nstep-droisoned:not(.nstep-must) { color: #c6e87a; }
 .nstep-warn-droison { color: #c6e87a; font-weight: 600; }
 
-/* ── Vote plan (player): last-moment / conditional flip ── */
-#vote-plan {
-  align-self: center;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 4px 8px;
-  margin-bottom: 4px;
-  font-size: 12px;
-  color: var(--text2);
+/* ── Vote plan (player): last-moment flip, optionally conditional ── */
+.vp {
+  position: fixed; right: 20px; bottom: 20px; z-index: 150;
+  display: flex; gap: 12px; padding: 10px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--surface-3);
+  box-shadow: 0 4px 12px rgba(0,0,0,.3);
+  font-size: 12px; color: var(--text2);
 }
-#vote-plan[hidden], #vp-range[hidden] { display: none; }
-#vp-range { display: inline-flex; align-items: center; gap: 4px; }
+.vp[hidden] { display: none; }
+.vp { cursor: grab; user-select: none; }
+.vp.dragging { cursor: grabbing; }
+.vp input { user-select: text; }
+.vp-tile {
+  flex-shrink: 0; width: 56px; min-height: 64px; align-self: stretch; padding: 8px 0 6px;
+  display: grid; grid-template-rows: 1fr auto; place-items: center;
+  border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--surface-2); color: var(--text2);
+  font: inherit; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+  transition: background .12s, color .12s;
+}
+.vp-tile:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.vp-tile:disabled { cursor: default; }
+.vp-tile .vp-icon-hand { display: none; }
+.vp.armed .vp-tile { background: var(--accent); color: var(--on-accent); }
+.vp.armed .vp-tile:hover { background: var(--accent-hover); }
+.vp.done .vp-tile { background: var(--accent-soft); color: var(--accent-text); }
+.vp.done.kept .vp-tile, .vp.missed .vp-tile { background: var(--surface-2); color: var(--muted); }
+.vp.done .vp-icon-flip, .vp.missed .vp-icon-flip { display: none; }
+.vp.done .vp-icon-hand, .vp.missed .vp-icon-hand { display: block; }
+.vp.hand-down .vp-icon-hand { transform: rotate(180deg); }
+.vp-body { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-width: 0; padding-right: 2px; }
+.vp-head { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.vp-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.vp.off .vp-title { color: var(--text2); font-weight: 500; }
+.vp-cap { font-size: 11px; color: var(--muted); }
+.vp-cap b { color: var(--accent-text); font-weight: 600; }
+
+/* "if {fewer than / more than}": stacked under a brace, the and/or gate on its point */
+.vp-conds { display: flex; align-items: center; gap: 6px; }
+.vp-conds[hidden] { display: none; }
+.vp-if { font-family: var(--font-display); font-size: 20px; font-weight: 700; line-height: 1; color: var(--text); }
+.vp:not(.has-cond) .vp-if { opacity: .4; }
+/* Wires from each condition into the gate, the gate's output into "if"; with
+   fewer than two conditions they just merge, no gate. Fixed to the rows'
+   height (2 × 26px + 4px gap) so the gate never moves or resizes the card. */
+.vp-brace { position: relative; width: 40px; height: 56px; flex-shrink: 0; color: var(--muted); }
+.vp-wires { position: absolute; inset: 0; opacity: .55; }
+.vp-wires-gate, .vp.both .vp-wires-merge { display: none; }
+.vp.both .vp-wires-gate { display: inline; }
+.vp-gate {
+  position: absolute; left: 3px; top: 16px; width: 30px; height: 24px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 6px; cursor: pointer;
+  background: none; color: var(--text2);
+}
+.vp-gate:hover { background: var(--surface-2); color: var(--text); }
+/* drawn output-right; flipped so the inputs face the conditions */
+.vp-gate svg { transform: scaleX(-1); }
+.vp:not(.both) .vp-gate { display: none; }
+.vp .vp-gate-or, .vp.join-or .vp-gate-and { display: none; }
+.vp.join-or .vp-gate-or { display: block; }
+.vp-rows { position: relative; display: flex; flex-direction: column; gap: 4px; }
+/* sits in the gap between the two number boxes (label 62px + gap 6px + half a 32px box) */
+.vp-swap {
+  position: absolute; left: 75px; top: 50%; width: 18px; height: 18px; margin-top: -9px; padding: 0; z-index: 1;
+  display: grid; place-items: center; border: 1px solid var(--surface-3); border-radius: 50%; cursor: pointer;
+  background: var(--surface); color: var(--muted);
+}
+.vp-swap:hover { background: var(--surface-2); color: var(--text); border-color: var(--muted); }
+.vp:not(.has-cond) .vp-swap { visibility: hidden; }
+.vp-row { display: flex; align-items: center; gap: 6px; height: 26px; white-space: nowrap; }
+.vp-lbl { width: 62px; color: var(--muted); cursor: text; }
+.vp-row.set .vp-lbl { color: var(--text2); }
 .vp-num {
-  width: 4em;
-  height: 24px;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--sunken);
-  color: var(--text);
-  font: inherit;
-  font-variant-numeric: tabular-nums;
+  width: 32px; height: 26px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--sunken); color: var(--text); outline: none;
+  text-align: center; font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
-#vp-status { flex-basis: 100%; text-align: center; }
-#vp-status.vp-armed { color: var(--text); }
+/* the suggested number, there for Enter / the arrow keys to take */
+.vp-num::placeholder { color: var(--muted); opacity: .55; font-weight: 500; }
+.vp-num:focus { border-color: var(--accent); }
+.vp-row.set .vp-num { border-color: rgba(233,180,76,.45); background: var(--accent-soft); color: var(--accent-text); }
+.vp-x { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--dead); font-size: 13px; line-height: 1; cursor: pointer; visibility: hidden; }
+.vp-row.set .vp-x { visibility: visible; }
+.vp-x:hover { color: var(--text); background: var(--surface-2); }
 
 /* ── Screenshot gallery ── */
 #gallery-panel { width: 1040px; }

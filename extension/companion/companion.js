@@ -6797,15 +6797,48 @@ wireVoteTarget();
 // ── Vote plan (player) ──
 // The bridge flips our hand when the clock hand points at us, one tick before
 // our vote locks (see the vote plan in page-bridge.js); this only arms it and
-// shows how it went. The flip happens only when the votes counted before us
-// are within [min, max], blank meaning no bound (bounds are ignored in a
-// secret vote, where the votes before us can't be seen).
-function sendVotePlan(mode) {
+// shows how it went. Unconditional by default; optionally only when the hands
+// counted before us are fewer than / more than a number (both: and/or).
+// Conditions are ignored in a secret vote, where those hands can't be seen.
+let vpDraft = { fewer: null, more: null, join: 'and' }; // the card's inputs
+let vpNomKey = null;                                     // nomination they belong to
+
+const vpStatus = () => voteClock?.votePlan?.plan?.status ?? null;
+
+// Suggested numbers (shown faintly, taken with Enter or the arrow keys): the
+// two together flip only at needed − 1 up, where your hand decides it.
+function vpSuggested(k) {
+  const needed = voteClock?.votePlan?.needed;
+  if (needed == null) return null;
+  const v = k === 'fewer' ? needed : needed - 2;
+  return v >= 0 ? v : null;
+}
+
+const vpHolds = ({ fewer, more, join }, n) => {
+  const set = [fewer != null && n < fewer, more != null && n > more].filter((_, i) => [fewer, more][i] != null);
+  return !set.length || (join === 'or' ? set.some(Boolean) : set.every(Boolean));
+};
+
+// When the flip fires, in words: "always", "at 4 up", "at 0–1, 5+ up", "never".
+// Counted up to the whole table, not just the seats before ours: a Bureaucrat's
+// or Thief's vote counts 3 or −1, so the seat count isn't a real ceiling.
+function vpWhenHtml() {
+  if (vpDraft.fewer == null && vpDraft.more == null) return 'always';
+  const max = Math.max(currentState?.players?.length ?? 0, (vpDraft.fewer ?? 0) + 1, (vpDraft.more ?? 0) + 2, 20);
+  const runs = [];
+  for (let n = 0; n <= max; n++) {
+    if (!vpHolds(vpDraft, n)) continue;
+    const r = runs.at(-1);
+    if (r && r[1] === n - 1) r[1] = n; else runs.push([n, n]);
+  }
+  if (!runs.length) return '<b>never</b>';
+  if (runs.length === 1 && runs[0][0] === 0 && runs[0][1] === max) return 'always';
+  return `at <b>${runs.map(([a, b]) => b === max ? `${a}+` : a === b ? a : `${a}–${b}`).join(', ')}</b> up`;
+}
+
+function sendVotePlan(on) {
   const hidden = !!voteClock?.isHidden;
-  const plan = mode ? {
-    min: hidden ? null : document.getElementById('vp-min').value,
-    max: hidden ? null : document.getElementById('vp-max').value,
-  } : null;
+  const plan = on ? { fewer: hidden ? null : vpDraft.fewer, more: hidden ? null : vpDraft.more, join: vpDraft.join } : null;
   sendBg({ type: 'VOTE_PLAN', plan });
 }
 
@@ -6816,49 +6849,146 @@ function updateVotePlan() {
   const show = !!voteClock?.nomination && !!vp?.canPlan && viewRole === 'player';
   el.hidden = !show;
   if (!show) return;
-  const plan = vp.plan;
-  const mode = plan?.status === 'armed' ? 'flip' : '';
-  el.querySelectorAll('[data-vp-mode]').forEach(b => {
-    b.classList.toggle('toggle-btn-active', b.dataset.vpMode === mode);
-  });
-  // Secret vote: other hands can't be seen, so there's nothing to count.
-  const rangeShown = plan?.status === 'armed' && !voteClock.isHidden;
-  document.getElementById('vp-range').hidden = !rangeShown;
-  for (const [id, key] of [['vp-min', 'min'], ['vp-max', 'max']]) {
-    const input = document.getElementById(id);
-    if (rangeShown && document.activeElement !== input) input.value = plan[key] ?? '';
-  }
+  // A new nomination starts unconditional again.
+  const nomKey = JSON.stringify(voteClock.nomination);
+  if (nomKey !== vpNomKey) { vpNomKey = nomKey; vpDraft = { fewer: null, more: null, join: 'and' }; }
 
-  const status = document.getElementById('vp-status');
-  const tally = voteClock.isHidden ? '' : `${vp.counted} counted before you · ${vp.needed} to execute`;
-  let text = tally;
-  if (plan?.status === 'armed') {
-    const to = vp.hand ? 'down' : 'up';
-    text = vp.seatsBefore > 0 ? `Flips your hand ${to} when the clock hand reaches you (${vp.seatsBefore} seat${vp.seatsBefore === 1 ? '' : 's'} to go)` : 'Deciding…';
-    if (tally) text += ` · ${tally}`;
-    if (vp.voteless && !vp.hand) text += ' · your ghost vote is spent, so your hand stays down';
-  } else if (plan?.status === 'done') {
-    const counted = voteClock.isHidden ? '' : ` · ${plan.counted} counted before you`;
-    text = plan.flipped ? `Flipped your hand ${plan.value ? 'up' : 'down'}${counted}`
-      : plan.inRange ? `Your ghost vote is spent, so your hand stayed down${counted}`
-      : `Outside your range, so your hand stayed ${plan.value ? 'up' : 'down'}${counted}`;
-  } else if (plan?.status === 'missed') {
-    text = 'The clock hand passed you before the plan could act';
+  const plan = vp.plan;
+  const status = plan?.status ?? 'off';
+  if (status === 'armed') vpDraft = { fewer: plan.fewer ?? null, more: plan.more ?? null, join: plan.join ?? 'and' };
+  const hidden = !!voteClock.isHidden;
+  const to = vp.hand ? 'down' : 'up';
+  const kept = status === 'done' && !plan.flipped;
+  const has = vpDraft.fewer != null || vpDraft.more != null;
+  el.className = `vp ${status}${kept ? ' kept' : ''}${(status === 'done' ? plan.value : vp.hand) ? '' : ' hand-down'}`
+    + `${has ? ' has-cond' : ''}${vpDraft.fewer != null && vpDraft.more != null ? ' both' : ''}${vpDraft.join === 'or' ? ' join-or' : ''}`;
+
+  const tile = document.getElementById('vp-tile');
+  tile.disabled = status === 'done' || status === 'missed';
+  tile.title = status === 'armed' ? 'Click to cancel' : `Flip your hand ${to} just before your vote locks`;
+  document.getElementById('vp-tile-label').textContent = status === 'done' ? (plan.flipped ? 'Done' : 'Kept') : status === 'missed' ? 'Missed' : 'Flip';
+
+  let title, cap = '';
+  if (status === 'done') {
+    title = `${plan.flipped ? 'Flipped' : 'Kept'} ${plan.value ? 'up' : 'down'}`;
+    cap = plan.flipped ? ''
+      : plan.inRange ? 'your ghost vote is spent' : `condition not met · ${plan.counted} up`;
+  } else if (status === 'missed') {
+    title = 'Missed';
+    cap = 'the clock hand passed you first';
+  } else {
+    title = status === 'armed' ? `Flips ${to}` : `Flip ${to}`;
+    if (vp.voteless && !vp.hand) cap = 'your ghost vote is spent';
+    else if (hidden) cap = 'secret vote';
+    else if (status === 'armed' || has) cap = vpWhenHtml();
+    else cap = 'at the last moment';
   }
-  status.textContent = text;
-  status.classList.toggle('vp-armed', plan?.status === 'armed');
+  document.getElementById('vp-title').textContent = title;
+  document.getElementById('vp-cap').innerHTML = cap;
+
+  document.getElementById('vp-conds').hidden = hidden || status === 'done' || status === 'missed';
+  for (const k of ['fewer', 'more']) {
+    const input = document.getElementById(`vp-${k}`);
+    if (document.activeElement !== input) input.value = vpDraft[k] ?? '';
+    const hint = vpSuggested(k);
+    input.placeholder = hint ?? '–';
+    input.title = hint == null ? '' : `Enter or ↑/↓ to use ${hint}`;
+    input.closest('.vp-row').classList.toggle('set', vpDraft[k] != null);
+  }
+  document.getElementById('vp-join').title = vpDraft.join === 'and'
+    ? 'AND: both must hold. Click for OR' : 'OR: either one is enough. Click for AND';
 }
 
 function wireVotePlan() {
-  document.querySelectorAll('#vote-plan [data-vp-mode]').forEach(b =>
-    b.addEventListener('click', () => sendVotePlan(b.dataset.vpMode)));
-  for (const id of ['vp-min', 'vp-max']) {
-    document.getElementById(id)?.addEventListener('input', () => {
-      if (voteClock?.votePlan?.plan?.status === 'armed') sendVotePlan('flip');
+  document.getElementById('vp-tile')?.addEventListener('click', () => sendVotePlan(vpStatus() !== 'armed'));
+  document.getElementById('vp-join')?.addEventListener('click', () => {
+    vpDraft.join = vpDraft.join === 'and' ? 'or' : 'and';
+    if (vpStatus() === 'armed') sendVotePlan(true); else updateVotePlan();
+  });
+  // Setting a number arms the flip with it; clearing one just drops that condition.
+  const setCond = (k, v) => {
+    vpDraft[k] = v;
+    if (vpStatus() === 'armed' || v != null) sendVotePlan(true); else updateVotePlan();
+  };
+  document.getElementById('vp-swap')?.addEventListener('click', () => {
+    [vpDraft.fewer, vpDraft.more] = [vpDraft.more, vpDraft.fewer];
+    if (vpStatus() === 'armed' || vpDraft.fewer != null || vpDraft.more != null) sendVotePlan(true); else updateVotePlan();
+  });
+  document.querySelectorAll('#vote-plan [data-clear]').forEach(b =>
+    b.addEventListener('click', () => setCond(b.dataset.clear, null)));
+  for (const k of ['fewer', 'more']) {
+    const input = document.getElementById(`vp-${k}`);
+    if (!input) continue;
+    input.addEventListener('input', () => {
+      const digits = input.value.replace(/\D/g, '');
+      if (digits !== input.value) input.value = digits;
+      setCond(k, digits === '' ? null : Number(digits));
+    });
+    input.addEventListener('keydown', (e) => {
+      const hint = vpSuggested(k);
+      if (e.key === 'Enter') {
+        if (vpDraft[k] == null && hint != null) { input.value = hint; setCond(k, hint); }
+        return;
+      }
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const step = e.key === 'ArrowUp' ? 1 : -1;
+      // From empty, the first press takes the suggestion.
+      const v = vpDraft[k] == null ? (hint ?? (step > 0 ? 0 : null)) : vpDraft[k] + step;
+      const next = v == null || v < 0 ? null : v;
+      input.value = next ?? '';
+      setCond(k, next);
     });
   }
 }
 wireVotePlan();
+
+// The card can be dragged anywhere (from any spot that isn't a control) so it
+// doesn't sit on top of something; it keeps its distance from the bottom-right
+// corner, remembered across reloads.
+const VP_POS_KEY = 'botc-vote-plan-pos';
+function placeVotePlan(pos) {
+  const el = document.getElementById('vote-plan');
+  if (!el || !pos) return;
+  const r = el.getBoundingClientRect();
+  const w = r.width || 280, h = r.height || 90;
+  const right = Math.min(Math.max(0, pos.right), Math.max(0, innerWidth - w));
+  const bottom = Math.min(Math.max(0, pos.bottom), Math.max(0, innerHeight - h));
+  el.style.right = `${right}px`;
+  el.style.bottom = `${bottom}px`;
+}
+function wireVotePlanDrag() {
+  const el = document.getElementById('vote-plan');
+  if (!el) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(VP_POS_KEY) || 'null'); } catch { /* ignore */ }
+  placeVotePlan(saved);
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, input, label')) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    const start = { x: e.clientX, y: e.clientY, right: innerWidth - r.right, bottom: innerHeight - r.bottom };
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('dragging');
+    const move = (ev) => placeVotePlan({ right: start.right - (ev.clientX - start.x), bottom: start.bottom - (ev.clientY - start.y) });
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      el.classList.remove('dragging');
+      const now = el.getBoundingClientRect();
+      try { localStorage.setItem(VP_POS_KEY, JSON.stringify({ right: Math.round(innerWidth - now.right), bottom: Math.round(innerHeight - now.bottom) })); } catch { /* ignore */ }
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  });
+  // Keep it on screen when the window shrinks or the card first appears.
+  const reclamp = () => { if (!el.hidden) placeVotePlan({ right: parseFloat(el.style.right) || 20, bottom: parseFloat(el.style.bottom) || 20 }); };
+  addEventListener('resize', reclamp);
+  new ResizeObserver(reclamp).observe(el);
+}
+wireVotePlanDrag();
 
 function renderNomHands() {
   const svg = document.getElementById('nom-hands');
