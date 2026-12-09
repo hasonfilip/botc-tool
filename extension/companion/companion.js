@@ -3761,6 +3761,12 @@ function matchSummary() {
 // timeline events that arrive right behind the state (a death in the same
 // moment, the end itself) are in it; after that this game is left alone.
 const MATCH_SETTLE_MS = 3000;
+// A game is only saved when its end (the grim reveal) happens in front of
+// this companion: the game was seen running, then its end entry arrived.
+// Joining a lobby whose game already ended shows its start and end entries
+// too, but seats and names are the lobby's now — players have left or moved
+// since — so the end entry's roles would land on the wrong people.
+const matchesSeenRunning = new Set(); // start ids
 let matchSnapshotTimer = null;
 let matchSnapshotKey = ''; // `${start id}|${end id}` scheduled or saved
 
@@ -3782,7 +3788,8 @@ async function archiveMatch() {
       if (historyOpen) renderHistory();
     }
   }
-  if (!start || !end) return;
+  if (start && !end) matchesSeenRunning.add(String(start.id));
+  if (!start || !end || !matchesSeenRunning.has(String(start.id))) return;
   const snapKey = `${start.id}|${end.id}`;
   if (snapKey === matchSnapshotKey) return;
   matchSnapshotKey = snapKey;
