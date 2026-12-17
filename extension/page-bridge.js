@@ -544,6 +544,13 @@
   };
   const sessionUser = (id) => (id ? sessionUsers()?.get(id) ?? null : null);
 
+  // An empty seat's name, as botc.app labels it: the storyteller's own seat
+  // names only count outside a session.
+  const emptySeatName = (seat) => {
+    const state = getStore()?.state;
+    return (!state?.session?.sessionId && state?.grimoire?.seats?.[seat]) || `Seat ${seat + 1}`;
+  };
+
   // Returns [{id, name}] for spectators: session users who hold no seat and
   // aren't a storyteller (botc.app's own `user/isSpectator` rule). Gone ones
   // stay listed, so their old messages still resolve to a name.
@@ -684,11 +691,16 @@
         const stored = (storage.players ?? [])[i] ?? { seat: i };
         const live = storePlayers[i];
         const token = tokens[i] ?? {};
-        const id = live?.id || stored.id || historyIds[i] || null;
-        // Username and pronouns from the session's user list; the nameplate
-        // still covers seats nobody holds and grimoires outside a session.
+        // With the live store, an empty id is an empty seat — falling back to
+        // localStorage or the game-start list would hand it whoever sat there
+        // before (who may now sit elsewhere → a duplicate row).
+        const id = (hasStore ? live?.id : (stored.id || historyIds[i])) || null;
+        // Username and pronouns from the session's user list. With the live store
+        // the DOM is never consulted: it's paired by position, so any leftover or
+        // extra element would give an empty seat someone else's name or role.
         const user = sessionUser(id);
-        const roleId = roleIdOf(live?.role) || token.roleId || stored.role?.id || '';
+        const name = user?.username || (hasStore ? (id ? null : emptySeatName(i)) : playerNames[i]?.name) || null;
+        const roleId = (hasStore ? roleIdOf(live?.role) : (token.roleId || stored.role?.id)) || '';
         // Read straight from the live store, not the DOM-scraped token class or
         // localStorage: the grimoire always draws minion/demon tokens evil-red
         // regardless of their actual alignment field (so the DOM class is not a
@@ -702,11 +714,11 @@
           ...stored,
           id,
           seat: i,
-          name: user?.username || playerNames[i]?.name || null,
-          pronouns: user?.pronouns || playerNames[i]?.pronouns || null,
+          name,
+          pronouns: user?.pronouns || (hasStore ? null : playerNames[i]?.pronouns) || null,
           roleId,
           roleName: roleMap[roleId] ?? null,
-          team: (typeof live?.role === 'object' && live.role?.team) || token.team || '',
+          team: (hasStore ? live?.role?.team : token.team) || '',
           alignment,
           // Shallow copy — storePlayers[i].status is a live Vue reactive Proxy(Array),
           // which throws a DataCloneError if passed straight into postMessage.
