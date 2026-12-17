@@ -66,7 +66,7 @@
 
   // Only the keys buildState uses — this runs on every (debounced) DOM
   // mutation, so parsing the whole store would be wasted work
-  const STORAGE_KEYS = ['game', 'players', 'roles', 'storytellers', 'edition', 'bluffs', 'reminders', 'timer', 'session', 'token'];
+  const STORAGE_KEYS = ['game', 'players', 'roles', 'storytellers', 'edition', 'bluffs', 'reminders', 'timer', 'token'];
 
   // Where botc.app's vote clock is, straight from the store. `locked` is the
   // hand: -1 during the start countdown, 0 before the first tick (and after a
@@ -746,7 +746,8 @@
         const t = getStore()?.state?.session?.timer;
         return t ? JSON.parse(JSON.stringify(t)) : (storage.timer ?? null);
       })(),
-      session: storage.session ?? null,
+      // Raw: it's a plain string, and parsing made an all-digit name a number.
+      session: localStorage.getItem('session') || null,
       // Signal history lives only in the live Vuex store (session.signals), never
       // persisted to localStorage — keyed by recipient id, "storyteller" mirrors
       // outbound-only signals while each specific user id holds the full two-way

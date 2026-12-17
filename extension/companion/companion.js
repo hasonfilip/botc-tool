@@ -6133,7 +6133,7 @@ function liveSession() {
   if (bridgeCheck === 'no-tab') return null;
   const stored = currentState?.session ?? null;
   if (!conn) return stored;
-  return conn.attached && conn.sessionId ? (stored || conn.sessionId) : null;
+  return conn.attached && conn.sessionId ? conn.sessionId : null;
 }
 
 function connStatus() {
@@ -9296,15 +9296,25 @@ initScriptLibrary();
 // dimmed line until it starts again.
 const PREVIEW_KEY = 'botc-companion-preview-sessions';
 const PREVIEW_REFRESH_MS = 60000;
+// botc.app's own form of a session name (its setSessionId): without this,
+// "My Game" typed here never matches the "my game" the app says it's in.
+function normalizeSessionName(name) {
+  return String(name).toLocaleLowerCase().trim().substring(0, 20);
+}
 // [{ name, pinned }]. Older versions stored bare names of sessions the user
 // chose to save — those come back pinned.
 let previewSessions = (() => {
   try {
     const list = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '[]');
     if (!Array.isArray(list)) return [];
-    return list.map(e => (typeof e === 'string' ? { name: e, pinned: true } : e))
-      .filter(e => e && typeof e.name === 'string' && e.name)
-      .map(e => ({ name: e.name, pinned: !!e.pinned }));
+    const byName = new Map(); // names saved before they were normalized can collide
+    list.map(e => (typeof e === 'string' ? { name: e, pinned: true } : e))
+      .filter(e => e && typeof e.name === 'string')
+      .forEach(e => {
+        const name = normalizeSessionName(e.name);
+        if (name) byName.set(name, { name, pinned: !!e.pinned || !!byName.get(name)?.pinned });
+      });
+    return [...byName.values()];
   } catch { return []; }
 })();
 const previewResults = new Map(); // name → { loading, info, error, at }
@@ -9327,7 +9337,7 @@ function previewSessionName(input) {
     text = url.hash.length > 1 ? url.hash : url.pathname.split('/').filter(Boolean).pop() || '';
     try { text = decodeURIComponent(text); } catch { /* keep as typed */ }
   }
-  return text.replace(/^#/, '').trim();
+  return normalizeSessionName(text.replace(/^#/, ''));
 }
 
 function parsePreviewDescription(desc) {
