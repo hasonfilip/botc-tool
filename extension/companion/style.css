@@ -160,18 +160,18 @@ header h1 {
 
 .pv-info { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .pv-head { display: flex; align-items: center; gap: 8px; min-height: 26px; }
-.pv-name { flex: 1; min-width: 0; font-family: var(--font-display); font-variant-numeric: lining-nums; font-weight: 700; font-size: 22px; line-height: 1.05; color: var(--text); text-decoration: none; overflow-wrap: anywhere; padding-bottom: 2px; }
+.pv-name { flex: 0 1 auto; min-width: 0; font-family: var(--font-display); font-variant-numeric: lining-nums; font-weight: 700; font-size: 22px; line-height: 1.05; color: var(--text); text-decoration: none; overflow-wrap: anywhere; padding-bottom: 2px; }
 .pv-name:hover { color: var(--accent-text); }
 /* Refresh / pin / remove sit in the ring's empty top-left corner, shown on hover;
    a pinned pin and a spinning refresh stay. */
 .pv-head-actions { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; }
 .pv-head > .pv-here, .pv-head > .pv-join { margin-left: auto; }
-.pv-head-actions .pv-icon-btn { opacity: 0; transition: opacity 0.1s; }
-.pv-card:hover .pv-icon-btn, .pv-card:focus-within .pv-icon-btn, .pv-icon-btn.pv-pin.on, .pv-icon-btn.pv-spinning { opacity: 1; }
+.pv-head-actions .pv-icon-btn, .pv-copy { opacity: 0; transition: opacity 0.1s; }
+.pv-card:hover .pv-icon-btn, .pv-card:focus-within .pv-icon-btn, .pv-icon-btn.pv-pin.on, .pv-icon-btn.pv-spinning, .pv-copy.copied { opacity: 1; }
 .pv-icon-btn { width: 26px; height: 26px; display: grid; place-items: center; background: none; border: none; border-radius: 6px; color: var(--muted); cursor: pointer; padding: 0; flex-shrink: 0; }
 .pv-icon-btn:hover { background: var(--surface-2); color: var(--text); }
 .pv-icon-btn svg { width: 13px; height: 13px; }
-.pv-pin.on { color: var(--accent-text); }
+.pv-pin.on, .pv-copy.copied { color: var(--accent-text); }
 .pv-pin.on svg { fill: currentColor; }
 
 .pv-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; font-size: 12px; line-height: 1.45; }

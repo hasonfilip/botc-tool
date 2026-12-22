@@ -9391,7 +9391,7 @@ function fetchPreview(name, { onlyWhileOpen = false } = {}) {
     const wait = previewNextAt - Date.now();
     if (wait > 0) await new Promise(r => setTimeout(r, wait));
     if (onlyWhileOpen && !sessionsOpen) throw new PreviewSkipped();
-    const res = await fetch(`https://botc.app/join/${encodeURIComponent(name)}`, { credentials: 'omit', cache: 'no-store' });
+    const res = await fetch(previewJoinUrl(name), { credentials: 'omit', cache: 'no-store' });
     if (res.status === 429) {
       const retryAfter = Number(res.headers.get('Retry-After'));
       previewBackoffMs = Math.min(Math.max(previewBackoffMs * 2, 60000), 600000);
@@ -9481,6 +9481,8 @@ const PREVIEW_ICONS = {
   refresh: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>',
   close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>',
   eye: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+  link: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>',
+  check: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>',
   pin: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 4 4H6l4-4z"></path><path d="M12 14v6"></path></svg>',
 };
 
@@ -9545,13 +9547,33 @@ function previewPhase(phase) {
   return `<span class="pv-phase pv-phase-${kind}">${PREVIEW_PHASE_ICONS[kind] ?? ''}${esc(text)}</span>`;
 }
 
+const previewJoinUrl = (name) => `https://botc.app/join/${encodeURIComponent(name)}`;
+
+// Copies the session's join link; the button shows a tick for a moment.
+async function copyPreviewLink(name, btn) {
+  try {
+    await navigator.clipboard.writeText(previewJoinUrl(name));
+  } catch (err) {
+    console.warn('Copy link failed', err);
+    return;
+  }
+  btn.classList.add('copied');
+  btn.innerHTML = PREVIEW_ICONS.check;
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => {
+    btn.classList.remove('copied');
+    btn.innerHTML = PREVIEW_ICONS.link;
+  }, 1500);
+}
+
 function renderPreviewCard(entry) {
   const { name, pinned } = entry;
   const r = previewResults.get(name) || { loading: true };
   const info = r.info;
   const here = liveSession() === name;
   const inactive = !info && !r.error && !!r.at;
-  const link = `<a class="pv-name" href="https://botc.app/join/${esc(encodeURIComponent(name))}" target="_blank" rel="noopener" title="${esc(name)} — open in botc.app">${esc(name)}</a>`;
+  const copyBtn = `<button type="button" class="pv-icon-btn pv-copy" data-pv-action="copy" title="Copy link" aria-label="Copy link to ${esc(name)}">${PREVIEW_ICONS.link}</button>`;
+  const link = `<a class="pv-name" href="${esc(previewJoinUrl(name))}" target="_blank" rel="noopener" title="${esc(name)} — open in botc.app">${esc(name)}</a>${copyBtn}`;
   const pinBtn = `<button type="button" class="pv-icon-btn pv-pin${pinned ? ' on' : ''}" data-pv-action="pin" aria-pressed="${pinned}" title="${pinned ? 'Pinned: stays here while it isn’t running. Click to unpin' : 'Pin: keep it here while it isn’t running'}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(name)}">${PREVIEW_ICONS.pin}</button>`;
   const removeBtn = `<button type="button" class="pv-icon-btn" data-pv-action="remove" title="Remove" aria-label="Remove ${esc(name)}">${PREVIEW_ICONS.close}</button>`;
   const refreshBtn = `<button type="button" class="pv-icon-btn${r.spinning ? ' pv-spinning' : ''}" data-pv-action="refresh" title="Refresh" aria-label="Refresh ${esc(name)}">${PREVIEW_ICONS.refresh}</button>`;
@@ -9657,7 +9679,7 @@ function joinPreviewSession(name) {
   const current = liveSession();
   if (current && current !== name && !confirm(`Leave "${current}" and join "${name}"?`)) return;
   if (!chrome.runtime.id) { // opened as a plain page, no extension behind it
-    window.open(`https://botc.app/join/${encodeURIComponent(name)}`, '_blank', 'noopener');
+    window.open(previewJoinUrl(name), '_blank', 'noopener');
     return;
   }
   sendBg({ type: 'JOIN_SESSION', session: name });
@@ -9722,6 +9744,7 @@ function closeSessionsPanel() {
     if (!action || !entry) return;
     if (action === 'refresh') refreshPreview(name);
     if (action === 'join') joinPreviewSession(name);
+    if (action === 'copy') copyPreviewLink(name, e.target.closest('[data-pv-action]'));
     if (action === 'pin') {
       entry.pinned = !entry.pinned;
       // Unpinning one that isn't running lets it go, same as any other.
