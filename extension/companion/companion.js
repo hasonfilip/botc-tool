@@ -5805,7 +5805,7 @@ function initScriptLibrary() {
   // Jumping opens the folder if it was collapsed.
   function renderJumpBar(cats, byCategory) {
     if (!jumpEl) return;
-    if (cats.length < 2) { jumpEl.innerHTML = ''; return; }
+    if (cats.length < 2) { jumpEl.innerHTML = ''; alignJumpBar(); return; }
     const allCollapsed = cats.every(c => collapsedScriptCategories.has(c));
     jumpEl.innerHTML = `<button type="button" class="script-lib-jump-btn script-lib-jump-all" title="${allCollapsed ? 'Expand' : 'Collapse'} all folders">${allCollapsed ? 'Expand all' : 'Collapse all'}</button>`
       + cats.map(cat =>
@@ -5827,6 +5827,7 @@ function initScriptLibrary() {
       renderJumpBar(cats, byCategory);
     });
     markCurrentJump();
+    alignJumpBar();
   }
 
   // Highlights the bookmark of the folder at the top of the list.
@@ -5848,7 +5849,14 @@ function initScriptLibrary() {
   function alignJumpBar() {
     const frame = jumpEl?.parentElement;
     if (!frame || !resultsEl.offsetParent) return;
-    jumpEl.style.top = `${Math.round(resultsEl.getBoundingClientRect().top - frame.getBoundingClientRect().top)}px`;
+    const top = Math.round(resultsEl.getBoundingClientRect().top - frame.getBoundingClientRect().top);
+    jumpEl.style.top = `${top}px`;
+    // Keep the panel tall enough for every tab, so collapsing folders or a
+    // narrow search doesn't shrink it and clip the bookmarks. Capped at the
+    // panel's max-height (min-height would override it); past that the tabs scroll.
+    const panel = document.getElementById('script-library-panel');
+    panel.style.minHeight = jumpEl.childElementCount
+      ? `min(${top + jumpEl.scrollHeight + 16}px, calc(100vh - 60px))` : '';
   }
   if (jumpEl && window.ResizeObserver) {
     const ro = new ResizeObserver(alignJumpBar);
